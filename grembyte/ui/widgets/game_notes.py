@@ -6,12 +6,12 @@ it rendered (GitHub's Markdown).
 The text is saved shortly after typing stops, when the window closes or
 changes game, and with the save button (Ctrl+S), which always saves.
 
-It shows one note per saved process, the oldest (see NoteRepository).
+The achievement roadmap is a separate note with an interactive checklist.
 """
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer  # pylint: disable=import-error,no-name-in-module
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer  # pylint: disable=import-error,no-name-in-module
 from PySide6.QtGui import (  # pylint: disable=import-error,no-name-in-module
     QFontDatabase,
     QKeySequence,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-modul
 from sqlalchemy.exc import SQLAlchemyError
 
 from grembyte.db.repository.notes import NoteRepository
+from grembyte.ui.widgets.achievement_roadmap import AchievementRoadmap
 from grembyte.ui.widgets.code_editor import MarkdownHighlighter, code_theme_colors
 from grembyte.ui.widgets.docking import TAB_TITLE, PinButton
 from grembyte.ui.widgets.icons import set_button_icon
@@ -40,8 +41,16 @@ AUTOSAVE_MS = 2000
 _WRITE, _PREVIEW = range(2)
 
 
+def _markdown_editor(placeholder):
+    editor = QPlainTextEdit()
+    editor.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+    editor.setPlaceholderText(placeholder)
+    editor.markdown_highlighter = MarkdownHighlighter(editor.document(), code_theme_colors())
+    return editor
+
+
 class GameNotesDialog(QDialog):
-    """Write and preview the note of the saved process ``process_id``."""
+    """Write and preview notes of the saved process ``process_id``."""
 
     def __init__(self, translations, process_id, game, repository=None, parent=None,
                  autosave_ms=AUTOSAVE_MS):
@@ -56,17 +65,17 @@ class GameNotesDialog(QDialog):
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.editor = QPlainTextEdit()
-        self.editor.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        self.editor.setPlaceholderText(translations["notes.placeholder"])
-        self.editor.markdown_highlighter = MarkdownHighlighter(
-            self.editor.document(), code_theme_colors())
-        self._shown_text = ""
+        self.editor = _markdown_editor(translations["notes.placeholder"])
+        self.roadmap = AchievementRoadmap(
+            translations, _markdown_editor(translations["notes.roadmap_placeholder"]))
+        self._shown_text = self._saved_text = ("", "")
         self.editor.textChanged.connect(self._on_text_changed)
+        self.roadmap.editor.textChanged.connect(self._on_text_changed)
         self.preview = MarkdownPreview()
         self.preview.setPlaceholderText(translations["notes.preview_empty"])
         self.tabs.addTab(self.editor, translations["notes.write"])
         self.tabs.addTab(self.preview, translations["notes.preview"])
+        self.tabs.addTab(self.roadmap, translations["notes.roadmap"])
         self.tabs.currentChanged.connect(self._on_tab_changed)
         layout.addWidget(self.tabs, 1)
 
@@ -99,6 +108,9 @@ class GameNotesDialog(QDialog):
     def text(self):
         return self.editor.toPlainText()
 
+    def _texts(self):
+        return self.text(), self.roadmap.editor.toPlainText()
+
     def set_process(self, process_id, game):
         """Show the note of another saved process (the text shown is saved first).
 
@@ -119,16 +131,16 @@ class GameNotesDialog(QDialog):
         """Show the note as saved, dropping changes not saved yet."""
         self._autosave.stop()
         try:
-            note = self.repository.first_note(self.process_id)
+            note, roadmap = self.repository.window_notes(self.process_id)
         except SQLAlchemyError as error:
-            note = None
+            note = roadmap = None
             self.status.setText(self.translations["notes.load_failed"].format(error=error))
         else:
             self.status.clear()
-        self.editor.blockSignals(True)
-        self.editor.setPlainText("" if note is None else note.body)
-        self.editor.blockSignals(False)
-        self._shown_text = self.text()
+        with QSignalBlocker(self.editor), QSignalBlocker(self.roadmap.editor):
+            self.editor.setPlainText("" if note is None else note.body)
+            self.roadmap.load("" if roadmap is None else roadmap.body)
+        self._shown_text = self._saved_text = self._texts()
         self.dirty = False
         self._render_preview()
 
@@ -141,11 +153,18 @@ class GameNotesDialog(QDialog):
         self._autosave.stop()
         if self.process_id is None:
             return None
+        body, roadmap = self._texts()
+        # A manual save includes the active note even when it has not changed.
+        active = self.tabs.currentWidget() is self.roadmap
         try:
-            self.repository.save_first_note(self.process_id, self.text())
+            self.repository.save_notes(
+                self.process_id,
+                body=body if not active or body != self._saved_text[0] else None,
+                roadmap=roadmap if active or roadmap != self._saved_text[1] else None)
         except SQLAlchemyError as error:
             self.status.setText(self.translations["notes.save_failed"].format(error=error))
             return error
+        self._saved_text = body, roadmap
         self.dirty = False
         self.status.setText(self.translations["notes.saved"].format(
             time=datetime.now().strftime("%H:%M:%S")))
@@ -182,7 +201,7 @@ class GameNotesDialog(QDialog):
 
     def _on_text_changed(self):
         # Rehighlighting (e.g. a theme change) signals a change without one
-        text = self.text()
+        text = self._texts()
         if text == self._shown_text:
             return
         self._shown_text = text

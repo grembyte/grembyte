@@ -15,8 +15,8 @@ def _now():
 class GameNote(Base):  # pylint: disable=too-few-public-methods
     """A note (Markdown) the user keeps on a saved process.
 
-    The notes window shows one note per process (the oldest); the table holds
-    several already, each with a ``title``, so that more can be offered later.
+    The notes window shows the achievement roadmap and the oldest other
+    note. Export and import keep all titles.
     """
 
     __tablename__ = "game_notes"

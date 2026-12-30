@@ -201,9 +201,10 @@ maybe at the bottom), several memory viewers side by side.
 
 ### 10. Notes per game: follow-ups
 
-Done (see [notes](docs/guide/notes.md)): one Markdown note per saved process with preview,
-dockable at the right, saved automatically and by button, part of export, import (merged,
-never deleted) and the delete dialog. Open:
+Each saved process now has a [Markdown note](docs/guide/notes.md) with preview and a
+separate achievement roadmap with checkboxes, a progress count and a filter. Both can
+dock on the right, save automatically or by button, and appear in export, import and
+the delete dialog. Imports combine unlocks by achievement name.
 
 - **Copy a reference to the notes:** a context menu entry in the catalog, the object
   inspector and browser, the code explorer, the address list and the hooks that inserts the
@@ -212,7 +213,7 @@ never deleted) and the delete dialog. Open:
 - **Several notes per game:** a list or tabs of notes with titles in the notes window, to
   create, rename and delete them. The table `game_notes` already holds several notes with a
   `title`, the export writes all of them and the import merges by title, so mainly the
-  window is missing (it shows the oldest note today).
+  window is missing (it shows the achievement roadmap and the oldest other note today).
 - **Notes per game name:** notes belong to one program path like all entries, so a game
   started under two Proton versions has two sets. Showing the notes of all processes of the
   same name (as the export groups them) would avoid that.

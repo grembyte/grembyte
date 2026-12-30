@@ -1,10 +1,16 @@
 """The notes window per saved game, its choice of a game, and their storage."""
 
-from grembyte.db.models import GameNote
-from grembyte.db.repository.game_export import GameExportRepository
-from grembyte.db.repository.notes import NoteRepository, merged_text
+from pathlib import Path
 
-from tests.test_game_export import (  # pylint: disable=unused-import
+from grembyte.core.achievement_roadmap import ROADMAP_TITLE, achievement, merged_roadmap
+from grembyte.db.models import GameNote, Process
+from grembyte.db.repository.game_export import (
+    GameExportRepository,
+    export_counts,
+    read_export,
+)
+from grembyte.db.repository.notes import NoteRepository, merged_text
+from tests.test_game_export import (  # noqa: F401  pylint: disable=unused-import
     PROTON_GE,
     _note_bodies,
     _process_id,
@@ -15,6 +21,7 @@ from tests.test_game_export import (  # pylint: disable=unused-import
 )
 
 POE = "/steam/common/PoE/PillarsOfEternity"
+ROADMAP_FILE = Path(__file__).resolve().parents[1] / "examples" / "FFRS-Achievement-Roadmap.json"
 
 
 def test_merged_text_appends_only_what_is_new():
@@ -96,6 +103,136 @@ def _dialog(translations, sessions, process_id, game="PillarsOfEternity"):
     from grembyte.ui.widgets.game_notes import GameNotesDialog
 
     return GameNotesDialog(translations, process_id, game, repository=NoteRepository(sessions))
+
+
+def test_roadmap_imported_first_stays_separate_when_editing_and_clearing(sessions, repository):
+    poe = _process_id(sessions, "PillarsOfEternity", POE)
+    notes = NoteRepository(sessions)
+    repository.import_export(read_export(ROADMAP_FILE), poe)
+    assert notes.first_note(poe) is None
+    roadmap = notes.window_notes(poe)[1]
+    assert roadmap.title == ROADMAP_TITLE
+    notes.save_first_note(poe, "Gold")
+    assert notes.first_note(poe).body == "Gold"
+    notes.save_first_note(poe, "")
+    assert notes.list_notes(poe) == [roadmap]
+    notes.save_notes(poe, body="XP", roadmap="  \n")
+    assert _note_bodies(sessions, poe) == [("", "XP")]
+
+
+def test_roadmap_merge_keeps_order_hints_and_unlocks_from_both_lists():
+    local = "## Start\n- [x] A – my hint\n- [ ] B\n"
+    incoming = "## Start\n- [X] B\n- [ ] A – another hint\n\n## End\n- [ ] C"
+    merged = merged_roadmap(local, incoming)
+    assert merged == "## Start\n- [x] A – my hint\n- [x] B\n\n## End\n- [ ] C"
+    assert merged_roadmap(merged, incoming) is None
+    assert merged_roadmap(merged, local) is None
+    assert merged_roadmap("- [ ] A", "\n- [ ] A\n") is None
+    extended = merged_roadmap(merged, "## Start\n- [ ] D\n## End\n- [X] C")
+    assert extended == "## Start\n- [x] A – my hint\n- [x] B\n- [ ] D\n\n## End\n- [x] C"
+
+
+def test_roadmap_edits_and_checks_survive_game_switch_and_close(
+        qt_app, translations, sessions, repository):
+    # pylint: disable=unused-argument,protected-access
+    poe = _process_id(sessions, "PillarsOfEternity", POE)
+    souls = _process_id(sessions, "DarkSoulsIII.ex", PROTON_GE)
+    dialog = _dialog(translations, sessions, poe)
+    roadmap = dialog.roadmap
+    body = "## Start\nA note 🏆\n- [ ] A – Find a key.\n  * [X] B - Open the gate.\n"
+    try:
+        dialog.editor.setPlainText("- [ ] Regular Markdown")
+        dialog.tabs.setCurrentWidget(roadmap)
+        roadmap.edit_button.click()
+        roadmap.editor.setPlainText(body)
+        roadmap.edit_button.click()
+        assert [box.isChecked() for box in roadmap.boxes] == [False, True]
+        assert roadmap.boxes[1].accessibleDescription() == "Open the gate."
+        roadmap.boxes[1].click()
+        unchecked = body.replace("[X]", "[ ]")
+        assert roadmap.editor.toPlainText() == unchecked
+        assert dialog.dirty and dialog._autosave.isActive()
+        dialog._autosave.timeout.emit()
+        assert not dialog.dirty
+        assert _note_bodies(sessions, poe) == [
+            ("", "- [ ] Regular Markdown"), (ROADMAP_TITLE, unchecked)]
+        roadmap.boxes[0].click()
+        assert dialog.set_process(souls, "DarkSoulsIII.ex")
+        assert not roadmap.boxes and not dialog.text()
+        assert dialog.set_process(poe, "PillarsOfEternity")
+        assert [box.isChecked() for box in roadmap.boxes] == [True, False]
+        roadmap.boxes[0].click()
+        dialog.reject()
+        assert NoteRepository(sessions).window_notes(poe)[1].body == unchecked
+    finally:
+        dialog.close()
+
+
+def test_example_roadmap_check_filter_export_and_reimport(qt_app, translations, sessions,
+                                                         repository):
+    # pylint: disable=import-outside-toplevel
+    from PySide6.QtCore import Qt  # pylint: disable=import-error,no-name-in-module
+    from PySide6.QtTest import QTest  # pylint: disable=import-error,no-name-in-module
+    from PySide6.QtWidgets import QLabel  # pylint: disable=import-error,no-name-in-module
+
+    from grembyte.ui.widgets.game_export import GameImportDialog
+
+    export = read_export(ROADMAP_FILE)
+    assert export["game"] == "FFRS-Win64-Shipping.exe"
+    counts = export_counts(export)
+    assert counts["notes"] == sum(counts.values()) == 1
+    assert not export["templates"]
+    with sessions() as session:
+        game = Process(name=export["game"], path=export["processes"][0]["path"])
+        session.add(game)
+        session.commit()
+        target = game.id
+    notes = NoteRepository(sessions)
+    notes.save_first_note(target, "Gold")
+    importer = GameImportDialog(translations, repository)
+    importer.load_file(ROADMAP_FILE)
+    assert importer.selected_process.process_id == target and importer.merge.isChecked()
+    importer.import_button.click()
+    assert importer.result.added["notes"] == 1
+    original = notes.window_notes(target)[1].body
+    tasks = [task for line in original.splitlines() if (task := achievement(line))]
+    assert len(tasks) == len({task.title for task in tasks}) == 40
+    assert all(task.hint and not task.unlocked for task in tasks)
+    assert tasks[0].title == "Kweh!" and tasks[-1].title == "Ultimative Imagination"
+    dialog = _dialog(translations, sessions, target, export["game"])
+    roadmap = dialog.roadmap
+    try:
+        dialog.tabs.setCurrentWidget(roadmap)
+        dialog.show()
+        qt_app.processEvents()
+        assert dialog.text() == "Gold" and not dialog.dirty
+        assert len(roadmap.boxes) == 40
+        first = roadmap.boxes[0]
+        for label in first.findChildren(QLabel):
+            assert label.height() >= label.fontMetrics().height()
+        QTest.mouseClick(first, Qt.MouseButton.LeftButton)
+        assert roadmap.progress.text() == translations["notes.roadmap_progress"].format(
+            unlocked=1, total=40)
+        roadmap.open_only.click()
+        assert first.isHidden() and not roadmap.boxes[1].isHidden()
+        roadmap.open_only.click()
+        assert not first.isHidden()
+        dialog.save_button.click()
+        checked = original.replace("- [ ]", "- [x]", 1)
+        assert notes.window_notes(target)[1].body == checked
+        saved = repository.export_game(export["game"])
+        other = _process_id(sessions, "abrt-dbus", "/usr/sbin/abrt-dbus")
+        repository.import_export(export, other)
+        repository.import_export(saved, other, replace=True)
+        assert notes.window_notes(other)[1].body == checked
+        assert repository.import_export(export, target).skipped["notes"] == 1
+        dialog.reload()
+        assert roadmap.boxes[0].isChecked() and len(roadmap.boxes) == 40
+        QTest.keyClick(roadmap.boxes[0], Qt.Key.Key_Space)
+        dialog.save_pending()
+        assert notes.window_notes(target)[1].body == original
+    finally:
+        dialog.close()
 
 
 def test_notes_save_after_typing_with_the_button_and_on_closing(qt_app, translations, sessions,
@@ -192,7 +329,7 @@ def test_open_notes_follow_the_attached_game(qt_app, translations, sessions, rep
 class _FailingRepository(NoteRepository):
     """Notes that can be read but not saved (a locked database)."""
 
-    def save_first_note(self, process_id, body):
+    def save_notes(self, process_id, body=None, roadmap=None):
         # pylint: disable=import-outside-toplevel
         from sqlalchemy.exc import OperationalError
 
