@@ -617,6 +617,17 @@ class ScriptPanel(QGroupBox):
             return
         self._open_editor(None)
 
+    def open_for_field(self, label):
+        """Start a manual draft with the field path. Preserve any open draft."""
+        previous = self.editor
+        dialog = self._open_editor(None)
+        if dialog is not None and dialog is not previous:
+            dialog.label_edit.setText(label)
+            dialog.mode_combo.setCurrentIndex(MODES.index("manual"))
+            dialog.code_edit.setPlainText("// " + json.dumps(label) + "\n")
+            dialog.code_edit.moveCursor(dialog.code_edit.textCursor().MoveOperation.End)
+            dialog.code_edit.setFocus()
+
     def _edit_selected(self, dock=None):
         """Edit the selected script; ``dock``: in the Editor tab (True), in a
         window (False), or where the last editor was (None)."""

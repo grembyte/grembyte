@@ -98,6 +98,8 @@ It also finds a field again for the address list's field targets:
 object}`` of ``field`` (as ``locateReferences`` names it) of the live object of
 that class, the only one or the one named ``name``, or null; ``hint`` (the
 object found last) is kept while it is alive.
+For checked paths ``locateField`` takes a null field to find just the root
+(also on IL2CPP for Unity objects). The monitor walks the typed fields.
 The object inspector lists what it can call with ``methods(klass)``: ``[{name,
 method, static, owner}]``, the class's own methods first; a ``properties``
 entry's ``setter`` (Mono) is the property's set_ method or null.

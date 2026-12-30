@@ -2659,7 +2659,7 @@ gpointer run_batch (gpointer data) {
     } catch (_error) {
       return null;  // not loaded (yet)
     }
-    const offset = fieldOffset(klass, path);
+    const offset = path === null ? 0 : fieldOffset(klass, path);
     if (offset === null)
       return null;
     const answer = object => ({ address: object.add(offset).toString(),
@@ -2668,12 +2668,19 @@ gpointer run_batch (gpointer data) {
       const found = classOf(object);
       return found !== null && found.equals(klass);
     };
-    if (hint !== null && ofClass(hint))
+    if (hint !== null && (path !== null || named === null) && ofClass(hint))
       return answer(hint);
     return onMainThread(() => {
+      if (path === null && hint !== null && ofClass(hint) && objectName(hint, klass) === named)
+        return answer(hint);
       const live = liveObjects(options.maxObjects);
       const candidates = (live.byClass.get(Number(klass.toString())) || [])
         .map(number => ptr(number)).filter(ofClass);
+      if (path === null) {
+        const matches = candidates.filter(object =>
+          named === null || objectName(object, klass) === named);
+        return matches.length === 1 ? answer(matches[0]) : null;
+      }
       if (candidates.length === 1)
         return answer(candidates[0]);
       const found = candidates.find(object => {

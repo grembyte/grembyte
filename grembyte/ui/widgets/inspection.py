@@ -60,6 +60,7 @@ class Inspections(QObject):
             depth=1 if origin is None else origin.depth + 1, parent=self._window,
             show_text=self.show_text, list_methods=self._request_methods,
             call_method=self.call_method, instance_name=instance_name,
+            field_root=origin.child_path(target, name) if origin is not None else None,
             pid=self._worker.pid, show_references=find_reference_opener(self._window)),
             origin)
 

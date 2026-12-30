@@ -156,9 +156,19 @@ static Field vec_fields[] = {
 };
 static Field string_fields[] = {{"m_stringLength", &t_int, &string_class, 0x10, 0x01}};
 static Image game, corlib;
+#ifdef UNITY_OBJECT
+static Type system_type = {"System.Type", 0x12};
+static Method m_find = {NULL, "FindObjectsOfType", &object_class, 0x06000002, PUBLIC | STATIC,
+                        0, 1, {&system_type}, {"type"}, &t_hero};
+static Method *unity_methods[] = {&m_find};
+static Class object_class = {.image = &corlib, .name = "Object",
+    .type = {"UnityEngine.Object", 0x12, 0, &object_class}, .element_class = &object_class,
+    .klass = &object_class, .size = 16, .methods = unity_methods, .count = 1};
+#else
 static Class object_class = {.image = &corlib, .name = "Object",
     .type = {"System.Object", 0x1c, 0, &object_class}, .element_class = &object_class,
     .klass = &object_class, .size = 16};
+#endif
 static Class hero = {.image = &game, .name = "Hero", .type = {"Game.Hero", 0x12, 0, &hero},
     .element_class = &hero, .klass = &hero, .fields = hero_fields,
     .static_fields = &g_instances, .parent = &object_class, .size = 0x20,
@@ -281,6 +291,14 @@ Method *il2cpp_object_get_virtual_method(void *o, Method *m) { (void)o; return m
 void *il2cpp_runtime_invoke(Method *m, void *obj, void **params, void **exc) {
     (void)params;
     *exc = NULL;
+#ifdef UNITY_OBJECT
+    if (m == &m_find) {
+        static struct { void *header[3]; size_t length; HeroObject *data[1]; } result;
+        result.length = 1;
+        result.data[0] = &player;
+        return &result;
+    }
+#endif
     if (m->returns->kind == 0x08) {
         static struct { void *klass, *monitor; int value; } box;
         box.value = (m->flags & STATIC) ? ((int (*)(Method *))m->pointer)(m)
@@ -288,6 +306,10 @@ void *il2cpp_runtime_invoke(Method *m, void *obj, void **params, void **exc) {
         return &box;
     }
     return ((void *(*)(void *, Method *))m->pointer)(obj, m);
+}
+void Game_Frame(void) {
+    void *exc = NULL;
+    il2cpp_runtime_invoke(&m_count, NULL, NULL, &exc);
 }
 Class *il2cpp_class_from_name(Image *image, const char *space, const char *name) {
     char full[128];
@@ -316,6 +338,7 @@ _GAME_SOURCE = r"""
 
 extern int g_gold;
 void Hero_Tick(float delta);
+void Game_Frame(void);
 void Hero_Loot(int amount);
 void Game_Rename(int which);
 int Game_Place(int steps);
@@ -333,6 +356,8 @@ int main(void) {
         int answer = 0;
         if (strcmp(cmd, "tick") == 0)
             Hero_Tick(0.5f);
+        else if (strcmp(cmd, "frame") == 0)
+            Game_Frame();
         else if (strcmp(cmd, "loot") == 0)
             Hero_Loot(value);
         else if (strcmp(cmd, "rename") == 0)
@@ -353,11 +378,12 @@ int main(void) {
 """
 
 
-def _build(tmp_path):
+def _build(tmp_path, *defines):
     (tmp_path / "game_assembly.c").write_text(_GAME_ASSEMBLY_SOURCE)
     (tmp_path / "game.c").write_text(_GAME_SOURCE)
     library = tmp_path / "GameAssembly.so"
-    subprocess.run(["gcc", "-O0", "-shared", "-fPIC", str(tmp_path / "game_assembly.c"),
+    subprocess.run(["gcc", "-O0", "-shared", "-fPIC", *(f"-D{name}" for name in defines),
+                    str(tmp_path / "game_assembly.c"),
                     "-o", str(library)], check=True)
     binary = tmp_path / "fakegame"
     subprocess.run(["gcc", "-O0", str(tmp_path / "game.c"), str(library),

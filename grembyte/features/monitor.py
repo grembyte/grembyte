@@ -94,6 +94,7 @@ from grembyte.features.assemblies import chosen_assemblies
 
 _AGENT_SOURCE = (ENGINE_AGENT_SOURCE + load_agent_source(__file__, "script_memory.js")
                  + load_agent_source(__file__, "script_native.js")
+                 + load_agent_source(__file__, "object_fields.js")
                  + load_agent_source(__file__))
 
 

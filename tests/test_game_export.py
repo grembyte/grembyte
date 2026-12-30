@@ -120,6 +120,24 @@ def test_export_holds_all_processes_of_the_game_and_their_templates(repository):
     json.dumps(export)  # JSON-ready, dates included
 
 
+def test_checked_paths_survive_export_and_import(sessions, repository):
+    from grembyte.core.pointer import field_chain
+    from grembyte.db.repository.addresses import address_pointer
+
+    chain = field_chain("Game.Bag", "Items[ItemId=500].Count", "int32", "Player")
+    export = repository.export_game("DarkSoulsIII.ex")
+    export["processes"][0]["addresses"][0]["pointer"] = chain.to_json()
+    with sessions() as session:
+        target = Process(name="DarkSoulsIII.ex", path="/other")
+        session.add(target)
+        session.commit()
+        pid = target.id
+    assert repository.import_export(export, pid).added["addresses"] == 1
+    with sessions() as session:
+        [saved] = session.scalars(select(Address).where(Address.process_id == pid))
+        assert address_pointer(saved) == chain
+
+
 def test_pointer_scans_only_when_asked_for(repository):
     export = repository.export_game("DarkSoulsIII.ex", pointer_scans=True)
     scan = export["processes"][0]["addresses"][0]["pointer_scan"]

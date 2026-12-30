@@ -37,16 +37,51 @@ In Unreal and Unity Mono games Grembyte can tell which object an address lies in
 
 Limits:
 
-- Only fields of live objects: an address in the elements of an Unreal `TArray`, `TMap` or `TSet`, in a static field of a Mono class or in memory of no object stays a plain address. IL2CPP and games without an engine's reflection are not supported.
+- Reverse lookup from a raw address cannot identify external Unreal container storage, Mono statics or IL2CPP objects. For arrays, start from the owner in the inspector and use **Track field path …**.
 - When there are several objects of the class, the stored name decides. Unreal names such objects alike in every run most of the time, but not always.
 - A [hook](hooks.md) created from the watch of such an entry targets the address and learns its callers: the hook cannot find an object by its field.
 - A field of a widget may be only what the interface shows: check that changing it changes the game.
+
+## Tracking a field path
+
+Open a live object in the [inspector](../engines/index.md#object-inspector). Follow its
+fields to the number you want, then right-click it and choose **Track field path …**.
+You can also select a current number in a [comparison](../engines/index.md#compare-field-values).
+The dialog starts with the path relative to the original object. Check it before adding it.
+
+| Path | What it follows |
+| --- | --- |
+| `Player.Stats.Health` | Fields of nested objects or structs |
+| `Inventory[3].Amount` | The fourth slot, even if a different item occupies it later |
+| `Inventory[ItemId=1001].Amount` | The item with ID 1001, even after sorting |
+
+The dropdown suggests integer IDs ending in `Id` when visible. You can type another
+integer field name. Grembyte checks that the path resolves to the selected address
+and storage type before saving. The address list, export and import keep the path.
+Grembyte reads the current storage again after a restart or reallocation.
+
+- Use a uniquely named instance or the only instance of its class. If the game assigns
+  a different name after each load, clear **Match object name**. The initial lookup
+  then requires exactly one instance of the class. Unreal and Mono use
+  their live object lists. IL2CPP requires an active `UnityEngine.Object` that Unity can
+  find. From that root a path can traverse other managed objects.
+- Supported collections are Unreal `TArray`, one-dimensional Unity arrays and standard
+  Unity `List<T>` with `_items` and `_size`. A list index must be within its logical count.
+  Maps and sets can be inspected but cannot serve as persistent path steps.
+- An ID search checks up to 4,096 elements. Larger collections, missing or duplicate IDs,
+  changed storage types and invalid indices leave the address unresolved. Grembyte shows
+  `?` and skips writes until it resolves again. The lookup and the write are separate
+  operations, so avoid editing while the game is rebuilding a collection.
 
 ## Writing and freezing
 
 **Write value** writes a new value into the game once.
 
-**Freeze** holds the current value: Grembyte writes it back every 100 ms. Clicking again releases it; **Write value** changes the frozen value. For entries with a pointer chain or a static address the frozen state is stored and still applies after the game restarts. Entries without a chain are released when they are loaded again, because their address need no longer be right then.
+**Freeze** normally writes the current value back every 100 ms. For **Track field path …**
+entries it writes only after a fresh successful lookup, normally about once a second.
+Click again to release the value. **Write value** changes the frozen value.
+For entries with a pointer chain, field path or static address the frozen state is stored
+and still applies after the game restarts. Entries without a chain are released on load.
 
 !!! question "Freeze or hook?"
     Freezing needs no write watch and works on any value, but may flicker briefly, since the game can change the value between two passes. A [hook](hooks.md) with the template *Fixed value* acts directly at the write instruction, so the game never sees another value.

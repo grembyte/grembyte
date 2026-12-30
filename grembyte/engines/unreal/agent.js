@@ -3692,7 +3692,7 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     } catch (_error) {
       return null;  // not loaded (yet)
     }
-    const offset = fieldOffset(klass, path);
+    const offset = path === null ? 0 : fieldOffset(klass, path);
     if (offset === null)
       return null;
     const answer = object => ({ address: object.add(offset).toString(),
@@ -3704,11 +3704,15 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
         return false;  // freed since
       }
     };
-    if (hint !== null && ofClass(hint))
+    if (hint !== null && ofClass(hint) && (path !== null || isNamed(hint, named)))
       return answer(hint);
     const found = retryFresh(() => {
       const candidates = searchObjects(Number(klass.toString()), null, Number.MAX_SAFE_INTEGER)
         .filter(ofClass);
+      if (path === null) {
+        const matches = candidates.filter(object => isNamed(object, named));
+        return matches.length === 1 ? matches[0] : null;
+      }
       if (candidates.length === 1)
         return candidates[0];
       return candidates.find(object => named !== null && isNamed(object, named)) || null;
