@@ -299,6 +299,29 @@ def test_the_address_list_finds_field_targets_again(qt_app, monkeypatch, tmp_pat
         assert saved_pointers() == [chain, health]
         assert window.addr_table.item(1, 0).text() == "Hero.Health"
         assert window.addr_table.item(1, 5).text() == "BP_Hero_C.Health"
+
+        # A checked path must resolve to the inspected cell before it is saved.
+        path = {"className": "Hero", "object": "0x4000", "name": "A",
+                "field": "Bag[ItemId=42].Amount"}
+        item = {"label": "Potions", "address": 0x5000, "value_type": "int32", "path": path}
+        window._add_inspected_address(item)
+        assert worker.requests[-1][1][0]["valueType"] == "int32"
+        worker.fields_located.emit(len(worker.requests), [None])
+        assert saved_pointers() == [chain, health]
+        window._add_inspected_address(item)
+        worker.fields_located.emit(len(worker.requests), [{"address": "0x5000", "object": "0x4000"}])
+        tracked = pointer.field_chain("Hero", path["field"], "int32", "A")
+        assert saved_pointers() == [chain, health, tracked]
+        writes = []
+        monkeypatch.setattr(main_window, "write_process_value", lambda *args: writes.append(args))
+        window._freeze_row(2, "3")
+        assert window._frozen_entry(2) is None
+        for result in ({"address": "0x6000", "object": "0x4000"}, None):
+            window._object_bases_next = 0.0
+            window._request_object_bases([tracked])
+            worker.fields_located.emit(len(worker.requests), [result])
+        assert writes == [(pid, 0x6000, "3", "int32")]
+        assert tracked.module not in pointer.managed_bases(pid)
     finally:
         window._refresh_timer.stop()
         window._current_pid = None

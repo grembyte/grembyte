@@ -1,4 +1,4 @@
-"""Object inspector: the fields of a managed object in a Mono game."""
+"""Object inspector for Unity and Unreal games."""
 
 import json
 from datetime import datetime
@@ -29,13 +29,17 @@ from grembyte.core import messages
 from grembyte.core import settings as app_settings
 from grembyte.core.programs import program_of
 from grembyte.features import object_export
+from grembyte.features.object_comparison import join_path, path_options
 from grembyte.ui import window_state
 from grembyte.ui.export_folder import remember, suggested_path
 from grembyte.ui.localization import language_code
+from grembyte.ui.widgets.code_explorer import BoundedComboBox
+from grembyte.ui.widgets.dialog_buttons import dialog_button_row
 from grembyte.ui.widgets.docking import TAB_TITLE, PinButton
 from grembyte.ui.widgets.field_value import FieldValueDialog, write_field
 from grembyte.ui.widgets.icons import set_button_icon, theme_color, theme_qcolor
 from grembyte.ui.widgets.labels import SelectableText
+from grembyte.ui.widgets.object_comparison import ObjectComparisonDialog
 from grembyte.ui.widgets.table import add_copy_actions, copy_menu, resizable_columns, set_row_height
 
 
@@ -192,7 +196,7 @@ class ObjectInspectorDialog(QDialog):
     def __init__(self, translations, open_object, target=None, request=None,
                  contents=None, captured=None, evaluate=None, name="", depth=1, parent=None,
                  show_text=None, list_methods=None, call_method=None, instance_name=None,
-                 pid=None, show_references=None):
+                 pid=None, show_references=None, field_root=None):
         # pylint: disable=too-many-positional-arguments
         super().__init__(parent)
         self.setModal(False)
@@ -200,6 +204,9 @@ class ObjectInspectorDialog(QDialog):
         self.translations = translations
         self.target = target
         self.pid = pid
+        self._parent_path = field_root
+        self._field_root = field_root
+        self._comparison = None
         self._open_object = open_object
         self._request = request
         self._evaluate = evaluate
@@ -256,6 +263,12 @@ class ObjectInspectorDialog(QDialog):
         self.refresh_button = QPushButton(self.translations["inspector.refresh"])
         set_button_icon(self.refresh_button, "refresh")
         self.refresh_button.clicked.connect(self.refresh)
+        self.compare_button = QPushButton(self.translations["inspector.compare"], self)
+        set_button_icon(self.compare_button, "grid_on")
+        self.compare_button.clicked.connect(self.open_comparison)
+        self.compare_button.setEnabled(False)
+        self.compare_button.setVisible(live)
+        bar.addWidget(self.compare_button)
         self.references_button = QPushButton(self.translations["inspector.references"])
         set_button_icon(self.references_button, "account_tree")
         self.references_button.setToolTip(self.translations["inspector.references_tooltip"])
@@ -447,7 +460,27 @@ class ObjectInspectorDialog(QDialog):
     def refresh(self):
         if self.live and not self._pending:
             self._pending = True
-            self._request(self.target, self)
+            self._request(self.read_target(), self)
+
+    @property
+    def type_name(self):
+        return self._type_name
+
+    def read_target(self):
+        """Re-read children reached through a field from the same live root."""
+        if self._parent_path:
+            return {**self.target, "fromRoot": self._parent_path}
+        return self.target
+
+    def open_comparison(self):
+        if self._comparison is None:
+            self._comparison = ObjectComparisonDialog(self)
+        self._comparison.show()
+        self._comparison.raise_()
+        self._comparison.activateWindow()
+
+    def request_comparison(self, dialog, depth):
+        self._request({**self.read_target(), "compareDepth": depth}, dialog)
 
     def _set_window_title(self, type_name):
         # e.g. "Objekt-Inspektor - attacker (UnityEngine.GameObject) (1)"
@@ -514,6 +547,75 @@ class ObjectInspectorDialog(QDialog):
         self.refresh()
 
     # --- Address list ------------------------------------------------------------
+    def child_path(self, target, name):
+        """Carry the root through fields only, never through an evaluated getter."""
+        if (not self._field_root or self._type_name.startswith(("TMap<", "TSet<"))
+                or (not name.startswith("[") and any(c in name for c in ".[]|="))):
+            return None
+        fields = self._contents["fields"]
+        if not any(f["name"] == name and not f.get("static")
+                   and f["value"].get("target") == target for f in fields):
+            return None
+        return {**self._field_root, "field": join_path(self._field_root["field"], name)}
+
+    def can_track_path(self, field):
+        """Only live numeric storage under a searchable object is a path target."""
+        return (self._field_root is not None and field.get("trackable", True)
+                and not field.get("static")
+                and field.get("address") and field.get("valueType")
+                and not self._type_name.startswith(("TMap<", "TSet<")))
+
+    def send_field(self, field, action):
+        """Pass the selected snapshot field to the main window."""
+        root = self._field_root or {"className": self._type_name, "field": ""}
+        path = join_path(root["field"], field["name"])
+        self.address_requested.emit({
+            "action": action, "address": int(field.get("address") or "0", 16),
+            "label": root["className"] + "." + path, "value_type": field.get("valueType")})
+
+    def track_path(self, field, fields):
+        if not self.can_track_path(field):
+            return
+        root = self._field_root
+        prefix = root["field"]
+        path = join_path(prefix, field["name"])
+        siblings = [{"name": join_path(prefix, f["name"]), "static": f.get("static"),
+                     "text": f.get("text", f.get("value", {}).get("text", ""))}
+                    for f in fields]
+        t = self.translations
+        dialog = QDialog(self)
+        dialog.setWindowTitle(t["inspector.track_path"])
+        layout = QVBoxLayout(dialog)
+        label = QLabel(t["inspector.path_help"].format(name=root["className"]))
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        choice = BoundedComboBox(dialog)
+        choice.setMinimumWidth(440)
+        choice.setEditable(True)
+        choice.addItems(path_options(path, siblings))
+        layout.addWidget(choice)
+        match_name = QCheckBox(t["inspector.path_name"].format(name=root["name"]), dialog)
+        match_name.setToolTip(t["inspector.path_name_hint"])
+        match_name.setChecked(bool(root["name"]))
+        match_name.setVisible(bool(root["name"]))
+        layout.addWidget(match_name)
+        layout.addLayout(dialog_button_row(t, "button.add", dialog.accept, dialog.reject))
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            path = choice.currentText().strip()
+            name = root["name"] if match_name.isChecked() else ""
+        finally:
+            dialog.deleteLater()
+        if not path or "|" in path:
+            self.status_label.setText(t["inspector.invalid_path"])
+            return
+        self.address_requested.emit({
+            "address": int(field["address"], 16), "value_type": field["valueType"],
+            "label": root["className"] + "." + path,
+            "path": {**root, "field": path, "name": name}})
+
     def _field_location(self, row):
         """``(address, value type or None)`` of the field in ``row``; address None if unknown."""
         item = self.table.item(row, _OFFSET) if row >= 0 else None
@@ -565,6 +667,10 @@ class ObjectInspectorDialog(QDialog):
         add.setToolTip(self.translations["inspector.add_address_tooltip"])
         add.setEnabled(self.address_entry(row) is not None)
         add.triggered.connect(lambda: self.add_address(row))
+        fields = self._contents["fields"]
+        if self.can_track_path(fields[row]):
+            track = menu.addAction(self.translations["inspector.track_path"])
+            track.triggered.connect(lambda: self.track_path(fields[row], fields))
         copy = menu.addAction(self.translations["inspector.copy_address"])
         copy.setEnabled(address is not None)
         copy.triggered.connect(lambda: QGuiApplication.clipboard().setText(f"0x{address:X}"))
@@ -583,6 +689,17 @@ class ObjectInspectorDialog(QDialog):
             return
         fields = contents.get("fields", [])
         self._contents = contents
+        if self._parent_path:
+            self.splitter.setEnabled(True)
+        self.compare_button.setEnabled(self.live)
+        if self.live and contents.get("currentTarget"):
+            self.target = contents["currentTarget"]
+        if self.live and not self._parent_path:
+            self._field_root = None
+            if contents.get("pathRoot") and "|" not in contents["name"]:
+                self._field_root = {"className": contents["name"], "object": contents["address"],
+                                    "name": contents.get("instanceName") or self.instance_name or "",
+                                    "field": ""}
         self.export_button.setEnabled(self._export_path is None)
         self.references_button.setEnabled(bool(contents.get("address")))
         class_name = contents.get("name", "?")
@@ -660,6 +777,11 @@ class ObjectInspectorDialog(QDialog):
 
     def show_error(self, message):
         self._pending = False
+        if self._parent_path:
+            self.splitter.setEnabled(False)
+            self.compare_button.setEnabled(False)
+            self.references_button.setEnabled(False)
+            self.export_button.setEnabled(False)
         self.status_label.setText(self.translations["inspector.failed"].format(message=message))
 
     def _restore_hint(self):

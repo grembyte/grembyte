@@ -1,18 +1,34 @@
 # Roadmap and ideas
 
 Extensions that would help find addresses and hook entry points, and open points from the
-work so far. As of November 2026.
+work so far. As of December 2026.
 
 What Grembyte can do today is described in the [documentation](docs/index.md); what was learned
 while building it is in the [implementation notes](docs/development/implementation-notes.md).
+
+## Unreal and Unity priorities
+
+The immediate goal is to take a value from a change observed in the game to a
+reusable entry or script. This order takes precedence over the general backlog.
+
+| Priority | Feature | Scope and status |
+| --- | --- | --- |
+| 1 | [Compare snapshots](docs/engines/index.md#compare-field-values) | Implemented for Unreal, Mono and IL2CPP. Compare the same live object at two points in time, including nested fields and collections. |
+| 2 | [Persistent field paths](docs/guide/addresses.md#tracking-a-field-path) | Implemented for reflected fields, Unreal arrays, Unity arrays and lists. Select by position or a unique integer field. IL2CPP requires a searchable Unity object at the root. |
+| 3 | [Data type explorer](#data-type-explorer-monoil2cpp-and-unreal) | Next. Connect types, inheritance, enums and methods to live instances and the inspector. |
+| 4 | Generate scripts from fields | Offer parameterised templates for assigning, scaling and clamping a value, with a preview. The comparison already opens a manual draft with the path. |
+| 5 | Unreal DataTable editor | Browse typed rows, filter, edit multiple values and restore originals. |
+| 6 | [IL2CPP object browser](#object-browser-follow-ups) and reference graph | Enumerate managed instances and follow incoming and outgoing references. |
+| 7 | [IL2CPP call dialog](#il2cpp-open) | Expose the runtime's existing main-thread invocation support in the dialog. |
+| 8 | Compare two instances | Compare corresponding fields of two objects, e.g. a player and an enemy. |
 
 ## Proposals, independent of any engine
 
 Sorted by benefit relative to effort.
 
-### Next: code explorer and pseudocode
+### Code explorer and pseudocode
 
-To be tackled next, in this order. Matching PDBs are rarely shipped with games, so names
+Suggested order within this area. Matching PDBs are rarely shipped with games, so names
 have to come from the file itself or from the engine's own reflection.
 
 1. **Names without PDB**
@@ -90,8 +106,8 @@ usually lie next to it.
 - **Structure view:** interpret memory from the start of the object as fields (pointers,
   floats, ints, strings) with a guessed type. For Mono objects the object inspector already
   shows the fields with their types and offsets; native memory has nothing like it yet.
-- **Instance comparison:** player against enemy, or two points in time side by side, with
-  the differences highlighted
+- **Instance comparison:** priority 8 above. Comparing two points in time for a
+  reflected object is available in the inspector.
 - **Reverse search:** who points to this object? Done for objects of Unity Mono and Unreal
   games as the [reference graph](docs/guide/reference-graph.md) (tested in Vampire
   Survivors and Fatekeeper), switchable to what an object points to, with hiding by object
@@ -100,8 +116,8 @@ usually lie next to it.
   container's field, and the other way does not follow them), IL2CPP (needs its object
   browser), and native memory without an engine's reflection. The same lookup names the
   object and field of scan results and address-list entries (`owning_objects.py`) and makes
-  field targets of them; the container blocks are open there too (Lies of P's stats lie in a
-  `TArray<FLStatData>`).
+  field targets of them. Finding the owner from a raw element address remains open.
+  Starting with a known owner, the inspector already follows paths into arrays.
 
 ### 4. Entry points through strings, RTTI and symbols
 
@@ -276,9 +292,9 @@ parameters' names too (catalogs cached before have none until **Reload**).
 
 ### Recommendation
 
-The **code explorer and pseudocode** list above comes next, starting with names without PDB.
-After that, **2 (accesses of an instruction)** is the next larger step independent of any
-engine and uses much of what exists. Among the adapters, the call dialog is left for **IL2CPP**.
+Follow the [Unreal and Unity priorities](#unreal-and-unity-priorities) first.
+The general backlog starts with the remaining code explorer improvements,
+followed by **2 (accesses of an instruction)**.
 
 ## Engines
 
@@ -383,8 +399,8 @@ Pillars of Eternity, Might & Magic X – Legacy (Unity 4.2, 32-bit) and Vampire 
 
 ### IL2CPP: open
 
-- The **Call method** dialog; the Mono way of running work on the main thread carries over
-  (findings in the [implementation notes](docs/development/implementation-notes.md#il2cpp-adapter)).
+- The **Call method** dialog can reuse the existing main-thread queue
+  (see the [implementation notes](docs/development/implementation-notes.md#il2cpp-adapter)).
 - The call graph would need disassembly instead of IL.
 - ECS games run most gameplay as Burst code (530 of 538 `OnUpdate` methods in V Rising), with
   their data in ECS chunks rather than objects; method hooks do not see it.

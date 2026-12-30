@@ -602,6 +602,19 @@ functions called newly or more often when, for example, paying or taking damage.
 
 ## Object inspector
 
+- **Snapshot comparison and field paths (2026-12-30)** use the shared inspector
+  agent in `features/object_fields.js`. An array of structs can have identical
+  summaries after a member changes. Read nested fields explicitly, breadth first
+  with cycle and work limits. Preserve integer text through the RPC and compare it
+  with Python decimals. Only explicit comparison requests walk the tree.
+- A checked path stores `path:<type>|<class>|<field>|<name>` in the pointer chain's
+  module slot. The existing `object:` format remains readable. The adapter finds
+  the root, then the common walker checks each type, array length, List count and
+  selector on the runtime thread. Struct offsets in Unity include a boxed header.
+  An ID lookup must inspect the entire collection to detect duplicates. The regular
+  freeze worker caches bases between writes, so checked paths are held only on
+  receipt of a successful lookup. Reallocation can still race a write.
+
 - **Changing fields (2026-11-20):** `editOf` in `grembyte/features/monitor.js` tells for each
   field whether the inspector may change it (numbers, bools, enums with their names) and
   where its value is; `grembyte/ui/widgets/field_value.py` writes the new value into the

@@ -494,6 +494,7 @@ class HookPanel(QGroupBox):
     # From the debug window: add an address to the address list
     # (address, value type, description)
     address_requested = Signal(object, str, str)  # object: int is 32-bit in Qt
+    field_path_requested = Signal(object)
 
     _COLUMNS = (
         "hooks.column_label",
@@ -644,6 +645,9 @@ class HookPanel(QGroupBox):
             inspections.inspect(target, name=name)
 
     def _on_inspector_address_requested(self, entry):
+        if entry.get("path") or entry.get("action"):
+            self.field_path_requested.emit(entry)
+            return
         self.address_requested.emit(entry["address"], entry["value_type"], entry["label"])
 
     def _on_hook_logs(self, worker, lines, dropped):

@@ -603,6 +603,7 @@ class ScriptWorker(QThread):
         ``targets`` are ``[{className, field, name, hint}]``, ``hint`` the
         object found last (hex text) or None. The answer has one entry per
         target, in their order: ``{address, object}`` (hex texts) or None.
+        Including ``valueType`` requests a checked path with a numeric leaf.
         """
         request_id = next(self._requests)
         self._commands.put(("locate_fields", request_id,

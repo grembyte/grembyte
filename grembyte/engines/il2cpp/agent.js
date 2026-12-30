@@ -1275,6 +1275,27 @@ const il2cpp = (() => {
     return found;
   }
 
+  function locateField(className, path, named, hint) {
+    // Checked paths can start at an active UnityEngine.Object. Plain C#
+    // objects are reachable through its fields, but cannot be enumerated.
+    if (path !== null)
+      return null;
+    return onMainThread(() => {
+      const klass = findClass(className);
+      const matches = object => {
+        const actual = classOf(object);
+        return actual !== null && actual.equals(klass) &&
+          (named === null || unityName(object) === named);
+      };
+      const candidates = hint !== null && matches(hint)
+        ? [hint] : findObjects(className).filter(matches);
+      if (candidates.length !== 1)
+        return null;
+      const object = candidates[0].toString();
+      return { object, address: object };
+    });
+  }
+
   function writeReference(object, field, value) {
     // Store reference ``value`` in the field at ``field`` of ``object``,
     // telling the garbage collector (a struct outside any object: plainly).
@@ -1395,6 +1416,7 @@ const il2cpp = (() => {
     findClass,
     findMethod,
     findObject,
+    locateField,
     findObjects
   };
 })();

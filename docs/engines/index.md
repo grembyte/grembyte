@@ -15,6 +15,8 @@ Which of Grembyte's engine tools are available for games built on each engine. T
 | [Trace](#trace) | :material-check: | :material-check: | :material-check: |
 | [Method monitor](#method-monitor) | :material-check: | :material-check: | :material-check: |
 | [Object inspector](#object-inspector) | :material-check: | :material-check: | :material-check: |
+| [Compare field values](#compare-field-values) | :material-check: | :material-check: | :material-check: |
+| [Track field paths](../guide/addresses.md#tracking-a-field-path) | :material-check: | Unity objects as roots | :material-check: |
 | [Method hooks](#method-hooks) | :material-check: | :material-check: | :material-check: |
 | [Call method](#call-method) | :material-check: | – | :material-check: |
 | [Call graph](#call-graph) | :material-check: | – | :material-check: |
@@ -116,6 +118,32 @@ Inspectors can be [docked](../guide/tools.md#docking-windows) beside the scanner
   ![Object inspector](../assets/screenshots/object-inspector-dark.webp#only-dark)
   ![Object inspector](../assets/screenshots/object-inspector-light.webp#only-light)
 </figure>
+
+### Compare field values
+
+1. In a live object inspector, choose **Compare …**. Set **Depth** to 0 for direct fields.
+   The default of 2 also reads the elements of an inventory and the fields of each slot.
+   Each step follows one more object, struct or container, up to 4 levels.
+2. Choose **Take snapshot**. Perform an action in the game, such as picking up a potion.
+3. Choose **Show changes**. The table shows the earlier value, the current value and
+   the signed difference. Choose **Increased** and enter `1` under **Changed by …** to
+   find fields that gained one. The amount is an absolute difference. You can combine
+   it with **Decreased**, **Numbers only** and a search by field name or type.
+4. Repeat **Show changes** to keep comparing against the first snapshot. **Take snapshot**
+   replaces the baseline. Changing depth clears both reads. **Live** in the inspector
+   leaves this baseline untouched.
+
+Right-click a current value to add its address, watch writes to that address or open
+the script editor. A fresh draft starts in manual mode with the field path as a comment.
+**[Track field path …](../guide/addresses.md#tracking-a-field-path)** saves a numeric
+field for later use. A watch stays at the address where it started.
+
+Arrays are compared by position. Sorting can show several changes even if the amounts
+stay the same. Snapshots read fields without calling getters. They follow at most 256
+objects or containers including the root, 200 entries per container and 1,000 fields
+overall, with a text budget. A warning marks incomplete reads. For large objects,
+open the relevant child in its own inspector and compare there. The game keeps running
+during a read, so the values can change while they are being collected.
 
 ## Method hooks
 

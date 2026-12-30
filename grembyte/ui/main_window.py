@@ -40,6 +40,8 @@ from grembyte.ui.widgets.table import (
 from grembyte.core.pointer import (
     chain_bases,
     chain_for_static_address,
+    field_chain,
+    field_path_type,
     forget_managed_bases,
     missing_managed_bases,
     module_bases,
@@ -539,6 +541,7 @@ class MainWindow(QMainWindow):
         self._object_hints = {}
         self._object_worker = None
         self._inspected_targets = {}
+        self._path_requests = {}
         self._memory_viewer = None
         self._catalog = None
         self._method_monitor = None
@@ -1135,6 +1138,7 @@ class MainWindow(QMainWindow):
         self.hook_panel.setObjectName("tab_page")
         self.hook_panel.count_changed.connect(self._on_hook_count_changed)
         self.hook_panel.watch_requested.connect(self._watch_hook_target)
+        self.hook_panel.field_path_requested.connect(self._add_inspected_address)
         self.hook_panel.address_requested.connect(
             lambda address, value_type, label: self._add_tracked_address(
                 {"address": f"0x{address:X}", "address_value": address,
@@ -2351,6 +2355,11 @@ class MainWindow(QMainWindow):
         scans stay for a restarted game (see _switch_pointer_dialogs); the
         panels close the object inspectors with their workers.
         """
+        self._path_requests.clear()
+        self._inspected_targets.clear()
+        self._object_bases_request = self._object_worker = None
+        self._object_hints.clear()
+        self._object_bases_next = 0.0
         for name in ("_assemblies_dialog", "_catalog", "_trace_dialog", "_native_trace_dialog",
                      "_method_monitor", "_native_monitor", "_method_call", "_code_explorer",
                      "_objects_dialog", "_gas_dialog", "_memory_viewer"):
@@ -3410,7 +3419,8 @@ class MainWindow(QMainWindow):
     # --- Field targets (object bases, see grembyte.core.pointer) --------------------
     def _object_worker_for(self):
         """The scripts tab's worker with its answers connected, or None."""
-        if self.script_panel is None or not self.can_open_reference_graph():
+        if self.script_panel is None or not (self.can_open_reference_graph()
+                                             or getattr(self._engine, "id", None) == "il2cpp"):
             return None
         worker = self.script_panel.worker()
         if worker is not None and worker is not self._object_worker:
@@ -3422,6 +3432,44 @@ class MainWindow(QMainWindow):
             worker.references_resolved.connect(
                 lambda request, answer: self._on_inspected_field(worker, request, answer))
         return worker
+
+    def _field_query(self, base, use_hint=True):
+        class_name, field, name = split_object(base)
+        query = {"className": class_name, "field": field, "name": name,
+                 "hint": self._object_hints.get((self._current_pid, base)) if use_hint else None}
+        if field_path_type(base):
+            query["valueType"] = field_path_type(base)
+        return query
+
+    def _check_path(self, chain, *, entry=None, write=None):
+        """Validate a new target or resolve a pending edit immediately before writing."""
+        worker = self._object_worker_for()
+        if worker is None:
+            self.lbl_status.setText(self.translations["inspector.invalid_path"])
+            return
+        request = worker.locate_fields([self._field_query(chain.module, use_hint=entry is None)])
+        self._path_requests[worker, request] = (self._current_pid, chain, entry, write)
+
+    def _finish_path(self, pending, answer):
+        pid, chain, entry, write = pending
+        if pid is None or pid != self._current_pid:
+            return
+        result = answer[0] if answer else None
+        if not result or (entry and (int(result["address"], 16) != entry["address"]
+                                     or int(result["object"], 16) != int(entry["path"]["object"], 16))):
+            self.lbl_status.setText(self.translations["inspector.invalid_path"])
+            return
+        if entry:
+            self.add_field_target({**entry["path"], "address": entry["address"],
+                                   "type": entry["value_type"], "label": entry["label"]},
+                                  chain=chain)
+        else:
+            key, value = write
+            for row in range(self.addr_table.rowCount()):
+                meta = self._address_meta(row)
+                if meta["key"] == key and meta["pointer"] == chain:
+                    self._write_row(row, result["address"], field_path_type(chain.module), value)
+                    break
 
     def _request_object_bases(self, chains):
         """Have the engine find the objects of the field targets ``chains`` use,
@@ -3435,6 +3483,7 @@ class MainWindow(QMainWindow):
         now = time.monotonic()
         pending = self._object_bases_request
         if pending is not None and now - pending[3] > OBJECT_BASES_TIMEOUT_S:
+            forget_managed_bases(pid, pending[2])
             self._object_bases_request = pending = None
         if not targets or pid is None or pending is not None or now < self._object_bases_next:
             return
@@ -3442,14 +3491,15 @@ class MainWindow(QMainWindow):
         if worker is None:
             return
         names = [chain.module for chain in targets]
-        request = worker.locate_fields([
-            {"className": class_name, "field": field, "name": name,
-             "hint": self._object_hints.get((pid, base))}
-            for base, (class_name, field, name) in ((base, split_object(base)) for base in names)])
+        request = worker.locate_fields([self._field_query(base) for base in names])
         self._object_bases_request = (worker, request, names, now)
         self._object_bases_next = now + OBJECT_BASES_CHECK_S
 
     def _on_fields_located(self, worker, request, answer):
+        check = self._path_requests.pop((worker, request), None)
+        if check:
+            self._finish_path(check, answer)
+            return
         pending = self._object_bases_request
         if pending is None or pending[0] is not worker or pending[1] != request:
             return
@@ -3458,7 +3508,9 @@ class MainWindow(QMainWindow):
         if pid is None:
             return
         found, gone = {}, set()
-        for name, entry in zip(pending[2], answer or []):
+        answer = answer or []
+        for index, name in enumerate(pending[2]):
+            entry = answer[index] if index < len(answer) else None
             if entry:
                 found[name] = int(entry["address"], 16)
                 self._object_hints[(pid, name)] = entry["object"]
@@ -3467,19 +3519,34 @@ class MainWindow(QMainWindow):
                 self._object_hints.pop((pid, name), None)
         forget_managed_bases(pid, gone)
         remember_managed_bases(pid, found)
-        if gone:
+        if gone and not found:
             self._object_bases_next = time.monotonic() + OBJECT_BASES_RETRY_S
+        # A collection may move or be sorted between two timer ticks. Never
+        # send a cached element address to the periodic freeze worker.
+        if any(field_path_type(base) for base in found):
+            for row in range(self.addr_table.rowCount()):
+                chain = self._address_meta(row)["pointer"]
+                value = self._row_frozen_value(row)
+                if (chain and value is not None and chain.module in found
+                        and field_path_type(chain.module) == self.addr_table.item(row, 2).text()):
+                    self._write_row(row, hex(found[chain.module]), field_path_type(chain.module),
+                                    value, holding=True)
 
     def _on_fields_failed(self, worker, request, message):
+        if self._path_requests.pop((worker, request), None):
+            self.lbl_status.setText(self.translations["address_table.object_bases_failed"].format(
+                message=message))
+            return
         pending = self._object_bases_request
         if pending is None or pending[0] is not worker or pending[1] != request:
             return
         self._object_bases_request = None
+        forget_managed_bases(self._current_pid, pending[2])
         self._object_bases_next = time.monotonic() + OBJECT_BASES_RETRY_S
         self.lbl_status.setText(
             self.translations["address_table.object_bases_failed"].format(message=message))
 
-    def add_field_target(self, entry):
+    def add_field_target(self, entry, chain=None):
         """Locate an address-list entry by a field of an object (see owning_objects):
         ``entry`` has ``address`` (int, the field's now), ``object`` (hex text),
         ``className``, ``field``, ``name``, ``type`` and ``label``; with
@@ -3487,7 +3554,7 @@ class MainWindow(QMainWindow):
         pid = self._current_pid
         if pid is None:
             return
-        chain = object_chain(entry["className"], entry["field"], entry.get("name") or "")
+        chain = chain or object_chain(entry["className"], entry["field"], entry.get("name") or "")
         # Known now: no wait for the next lookup
         remember_managed_bases(pid, {chain.module: entry["address"]})
         self._object_hints[(pid, chain.module)] = entry["object"]
@@ -3756,13 +3823,24 @@ class MainWindow(QMainWindow):
         """
         if self._current_pid is None:
             return
+        if entry.get("action") == "watch":
+            self._start_write_monitor(hex(entry["address"]), entry["value_type"])
+            return
+        if entry.get("action") == "editor":
+            self.script_panel.open_for_field(entry["label"])
+            return
+        if entry.get("path"):
+            path = entry["path"]
+            chain = field_chain(path["className"], path["field"], entry["value_type"], path["name"])
+            self._check_path(chain, entry=entry)
+            return
         address = entry["address"]
         saved_id, pointer = self._add_tracked_address(
             {"address": f"0x{address:X}", "address_value": address,
              "type": entry["value_type"], "value": ""},
             entry["label"],
         )
-        if saved_id is None or pointer is not None:
+        if saved_id is None or pointer is not None or not self.can_open_reference_graph():
             return  # not saved, or static: module + offset already survives
         worker = self._object_worker_for()
         if worker is not None:
@@ -3836,26 +3914,27 @@ class MainWindow(QMainWindow):
         cur = item3.text()
         dlg = ValueInputDialog(addr, cur, vtype, self, self.translations)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.new_value:
-            try:
-                written_value = write_process_value(
-                    self._current_pid,
-                    int(addr, 0),
-                    dlg.new_value,
-                    vtype,
-                )
-            except (OSError, ValueError) as error:
-                QMessageBox.warning(
-                    self,
-                    self.translations["warning.write_failed_title"],
-                    self.translations["warning.write_failed_message"].format(
-                        error=error
-                    ),
-                )
+            meta = self._address_meta(row)
+            chain = meta["pointer"]
+            if chain and field_path_type(chain.module):
+                self._check_path(chain, write=(meta["key"], dlg.new_value))
                 return
+            self._write_row(row, addr, vtype, dlg.new_value)
 
-            item = self.addr_table.item(row, 3)
-            if item is not None:
-                item.setText(str(written_value))
+    def _write_row(self, row, addr, vtype, value, holding=False):
+        try:
+            written_value = write_process_value(self._current_pid, int(addr, 0), value, vtype)
+        except (OSError, ValueError) as error:
+            message = self.translations["warning.write_failed_message"].format(error=error)
+            if holding:
+                self.lbl_status.setText(message)
+            else:
+                QMessageBox.warning(self, self.translations["warning.write_failed_title"], message)
+            return
+        item = self.addr_table.item(row, 3)
+        if item is not None:
+            item.setText(str(written_value))
+        if not holding:
             if self._row_frozen_value(row) is not None:
                 self._freeze_row(row, str(written_value))
             self.lbl_status.setText(
@@ -3943,6 +4022,8 @@ class MainWindow(QMainWindow):
         if frozen_value is None or type_item is None:
             return None
         pointer = self._address_meta(row)["pointer"]
+        if pointer and field_path_type(pointer.module):
+            return None  # _on_fields_located holds this value after a fresh lookup
         address = None
         try:
             kind = get_value_type(type_item.text())

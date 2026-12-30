@@ -627,7 +627,7 @@ function safely(read) {
 
 // --- Objects --------------------------------------------------------------------
 
-function contents(target) {
+function contents(target, logicalLength) {
   // { name, instanceName?, address, fields: [{ name, type, offset, static, storage?, value,
   // address?, valueType? }], length? } of an object, array or struct; throws
   // if it is no object any more. A field's ``address`` is where its value is
@@ -656,9 +656,9 @@ function contents(target) {
   };
   if (layout.rank > 0) {
     const length = address.add(ARRAY_LENGTH).readU32();
-    result.length = length;
+    result.length = logicalLength === undefined ? length : Math.min(length, logicalLength);
     const data = address.add(ARRAY_DATA);
-    for (let i = 0; i < Math.min(length, MAX_ELEMENTS); i++)
+    for (let i = 0; i < Math.min(result.length, MAX_ELEMENTS); i++)
       result.fields.push({
         name: `[${i}]`, type: layout.element.name, offset: ARRAY_DATA + i * layout.elementSize,
         static: false,
@@ -980,7 +980,7 @@ function callOn(target, method, args) {
 function inspect(target) {
   // Called on the agent's thread; class layouts are read by a thread Mono
   // knows (see engine.onRuntimeThread).
-  return engine.onRuntimeThread(() => contents(target));
+  return engine.onRuntimeThread(() => inspectFields(target));
 }
 
 function staticFields(className) {
@@ -3007,13 +3007,33 @@ function resolveReferences(locations, options) {
 // The address list's field targets (see grembyte.core.pointer, object bases):
 // [{ className, field, name, hint }] -> [{ address, object } or null]. Mono
 // answers a search with a promise (it runs on the main thread).
-function locateFields(targets, options) {
-  return Promise.all(targets.map(async target => {
+async function locateFields(targets, options) {
+  const roots = new Map();
+  const results = await Promise.all(targets.map(async target => {
     try {
-      return await engine.locateField(target.className, target.field, target.name || null,
-                                      target.hint ? ptr(target.hint) : null, options || {});
+      const lookup = path => engine.locateField(target.className, path, target.name || null,
+        target.hint ? ptr(target.hint) : null, options || {});
+      if (!target.valueType)
+        return await lookup(target.field);
+      const key = JSON.stringify([target.className, target.name, target.hint]);
+      if (!roots.has(key))
+        roots.set(key, lookup(null));
+      return await roots.get(key);
     } catch (_error) {
       return null;  // e.g. memory freed while it was read
+    }
+  }));
+  if (roots.size === 0)
+    return results;
+  // One attached thread per refresh, even for many fields on the same object.
+  return engine.onRuntimeThread(() => results.map((root, index) => {
+    const target = targets[index];
+    if (!target.valueType || !root)
+      return root;
+    try {
+      return checkedField(root, target);
+    } catch (_error) {
+      return null;
     }
   }));
 }

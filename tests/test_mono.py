@@ -117,8 +117,14 @@ static Class classes[17] = {
     { .type = { "Game.Loot", 0x12 }, .image = &game },
     { .type = { "System.Object", 0x1c }, .image = &corlib },
     { .type = { "Game.Combat", 0x12 }, .image = &game, .parent = &classes[9],
+#ifdef FAKE_LIST
+      .field_count = 3,
+      .fields = { { "Health", &t_int, 0x20 }, { "Numbers", &t_ints, 0x30 },
+                  { "Items", &t_combat, 0x38 } } },
+#else
       .field_count = 2,
       .fields = { { "Health", &t_int, 0x20 }, { "Instances", &t_int, 0, 0x10 } } },
+#endif
     /* Its constants (static literal fields); the offset picks the value's blob */
     { .type = { "Game.DamageType", 0x11 }, .image = &game, .is_enum = 1, .base = &t_int,
       .is_valuetype = 1, .field_count = 3,
@@ -156,7 +162,11 @@ static VTable vt_combat = { &classes[3] }, vt_info = { &classes[6] }, vt_ints = 
 /* Unity objects: the name lives on Unity's native side, in no field. */
 typedef struct GameObject GameObject;
 typedef struct { Object header; void *cached_ptr; const char *name; int32_t health;
-                 GameObject *game_object; } Combat;
+                 GameObject *game_object;
+#ifdef FAKE_LIST
+                 void *numbers, *items;
+#endif
+                 } Combat;
 struct GameObject { Object header; void *cached_ptr; const char *name; Combat *component; };
 typedef struct { Object header; void *bounds; uintptr_t length; void *data[1]; } ComponentArray;
 typedef struct { Object header; void *message; } Exception;
@@ -636,6 +646,26 @@ void *fake_combat(const char *name) {
     GameObject *game_object = calloc(1, sizeof *game_object);
     combat->header.vtable = &vt_combat;
     combat->health = 100;
+#ifdef FAKE_LIST
+    static Class list = { .type = { "System.Collections.Generic.List<Game.Combat>", 0x15 },
+        .image = &corlib, .parent = &classes[2], .field_count = 2,
+        .fields = { { "_items", &t_ints, 0x10 }, { "_size", &t_int, 0x18 } } };
+    static VTable list_table = { &list };
+    static struct { Object header; void *items; int32_t size; } collection;
+    static IntArray numbers;
+    static ObjectArray elements;
+    numbers.header.vtable = &vt_ints;
+    numbers.length = 3;
+    numbers.data[2] = 8;
+    elements.header.vtable = &vt_components;
+    elements.length = 8;
+    elements.data[0] = combat;
+    collection.header.vtable = &list_table;
+    collection.items = &elements;
+    collection.size = 1;
+    combat->numbers = &numbers;
+    combat->items = &collection;
+#endif
     combat->name = name;
     combat->game_object = game_object;
     game_object->header.vtable = &vt_game_object;

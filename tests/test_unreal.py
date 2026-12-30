@@ -705,6 +705,13 @@ int main(void) {
     scores->extra[0] = inner(int_property, "Scores", 4, NULL);
     Field *path = property(hero, array_property, "Path", 16, 0x110, 0, NULL);
     path->extra[0] = inner(struct_property, "Path", 0x18, vector);
+#ifdef INVENTORY
+    Object *slot = object(script_struct, "Slot", game);
+    property(slot, int_property, "ItemId", 4, 0, 0, NULL);
+    property(slot, int_property, "Amount", 4, 4, 0, NULL);
+    Field *inventory = property(hero, array_property, "Inventory", 16, 0xe0, 0, NULL);
+    inventory->extra[0] = inner(struct_property, "Inventory", 8, slot);
+#endif
     static const int32_t stat_layout[6] = {4, 8, 12, 16, 4, 16};
     Field *stats = property(hero, map_property, "Stats", 80, 0x120, 0, NULL);
     stats->extra[0] = inner(int_property, "Stats_Key", 4, NULL);
@@ -837,6 +844,11 @@ int main(void) {
         (void *)0x9ac2, 30000, 1, nothing, nothing, 0, {NULL, 0, 0}, NULL, NULL};
     *(Text *)((char *)player + 0xc0) = (Text){&empty_history, NULL, 0, 0};
     static int32_t score_data[3] = {7, 8, 9};
+#ifdef INVENTORY
+    static int32_t slots[][4] = {{23, 9, 1001, 3}, {1001, 4, 23, 9}, {1001, 1, 1001, 2}};
+    Array *bag = (Array *)((char *)player + 0xe0);
+    *bag = (Array){slots[0], 2, 2};
+#endif
     static double path_data[6] = {1, 2, 3, 4, 5, 6};
     *(Array *)((char *)player + 0x100) = (Array){score_data, 3, 3};
     *(Array *)((char *)player + 0x110) = (Array){path_data, 2, 2};
@@ -984,6 +996,10 @@ int main(void) {
         if (strcmp(cmd, "tick") == 0) {
             float delta = 0.016f;
             UObject_ProcessEvent(player, g_tick, &delta);
+#ifdef INVENTORY
+        } else if (strcmp(cmd, "bag") == 0) {
+            bag->data = slots[value];
+#endif
         } else if (strcmp(cmd, "loot") == 0) {
             struct { Object *target; int32_t amount; } parms = {player, value};
             UObject_ProcessEvent(player, g_loot, &parms);

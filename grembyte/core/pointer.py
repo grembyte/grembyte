@@ -45,6 +45,9 @@ e.g. the field PrevSoul of the one UIW_ProfileItem_Ergo_C. The engine finds
 the object again after a restart or once the game made it anew (the
 adapters' ``locateField``), so the base is the field's address itself and is
 checked again and again (``remember_managed_bases``, ``forget_managed_bases``).
+Checked field paths for Unreal, Mono and IL2CPP also store the numeric type
+(``path:<type>|<class>|<field>|<object name>``). The same cache holds the
+last resolved leaf, and edits and freezes request a fresh resolution.
 """
 
 from dataclasses import dataclass
@@ -127,6 +130,7 @@ def split_managed(name):
 
 
 OBJECT_PREFIX = "object:"
+PATH_PREFIX = "path:"
 
 
 def object_base(class_name, field, name=""):
@@ -139,8 +143,22 @@ def object_chain(class_name, field, name=""):
     return PointerChain(object_base(class_name, field, name), 0)
 
 
+def field_chain(class_name, field, value_type, name=""):
+    """A checked path from a live object. Keep the leaf type across restarts."""
+    return PointerChain(f"{PATH_PREFIX}{value_type}|{class_name}|{field}|{name or ''}", 0)
+
+
+def field_path_type(module):
+    """The expected storage type of a checked field path, if any."""
+    if module.startswith(PATH_PREFIX):
+        return module[len(PATH_PREFIX):].partition("|")[0] or None
+    return None
+
+
 def split_object(name):
     """``(class, field, object name)`` of an object base name, else None."""
+    if field_path_type(name):
+        name = OBJECT_PREFIX + name.partition("|")[2]
     if not name.startswith(OBJECT_PREFIX):
         return None
     parts = name[len(OBJECT_PREFIX):].split("|", 2)
