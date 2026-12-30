@@ -19,19 +19,42 @@ Like a program's other entries, the notes belong to one program path: a game sta
 
 ## Writing
 
-The window has two tabs:
+The first two tabs share one Markdown note. The third holds a separate [achievement roadmap](#achievement-roadmap).
 
 - **Write** – the text in Markdown, a few characters that format it: `## Gold` is a heading, `- ` starts a list, `` `AddGold(int)` `` marks code. The [Markdown reference](../reference/markdown.md) lists what the preview understands.
   While you type, the Markdown is colored: headings bold, the formatting characters (`#`, `*`, backticks) dimmed, code and links in their own color. Code blocks marked `js`, `ts` or `json` are colored as JavaScript, `c` or `cpp` as C (see [Code](../reference/markdown.md#code)). The colors follow the theme.
 - **Preview** – the text formatted, as on GitHub: headings, lists, tables, code, task lists with check boxes, in the colors of the theme (code blocks colored like in the Write tab, shaded table headers). Links open in your browser.
 
-Grembyte saves the notes
+Grembyte saves both notes
 
 - about two seconds after you stop typing,
 - when you click **Save** or press ++ctrl+s++ (this always saves, even when nothing changed),
 - when the window closes (also with ++esc++), when it switches to another game, and when Grembyte quits.
 
 The text beside the buttons says whether there are unsaved changes or when the notes were saved last. If the notes cannot be saved (for example because the database is locked), closing the window asks whether to discard the changes; **Cancel** keeps it open with your text.
+
+## Achievement Roadmap
+
+Open **Achievement Roadmap** to track the achievements you earn in the game. Click an entry or focus it and press ++space++ to check or uncheck it. The counter shows your progress. **Hide unlocked** leaves only the goals you still have to complete. These check marks are personal notes and have no effect on the game or your platform account.
+
+<figure markdown="span">
+  ![Achievement roadmap](../assets/screenshots/game-notes-roadmap-dark.webp#only-dark){ width="480" }
+  ![Achievement roadmap](../assets/screenshots/game-notes-roadmap-light.webp#only-light){ width="480" }
+  <figcaption>Two of six achievements unlocked. Each title has a short hint underneath.</figcaption>
+</figure>
+
+Choose **Edit** to write or reorder the list. Use one Markdown task per line. A dash with spaces on both sides separates the name from an optional hint. Use a unique name for each achievement so that imports can match it. Headings group the tasks by chapter.
+
+```markdown
+## Chapter 1 · The village
+- [x] Setting out – Leave the village.
+- [ ] Well equipped – Buy a weapon.
+
+## Chapter 2 · The mines
+- [ ] A way in – Find the key to the abandoned mine.
+```
+
+Choose **Show list** to return to the checkboxes. Ticking a box changes `[ ]` to `[x]` in the roadmap. To clear just the roadmap, erase its text and save.
 
 ## Docking
 
@@ -60,4 +83,11 @@ Names of classes, methods and fields can be copied from the [catalog](../engines
 
 ## Export, import and deleting
 
-The notes are part of a game's [export](data.md#export-and-import). An import never deletes notes, not even with **Replace**: the file's text is merged into the program's note. Its parts between lines (`---`) that the note does not hold yet are appended, each below such a line. So notes passed back and forth between two computers do not grow, and a line you wrote yourself is no problem. **File → Delete saved entries …** has a column for the notes (see [Cleaning up](data.md#cleaning-up)).
+Both notes are part of a game's [export](data.md#export-and-import). To import a roadmap, choose **File → Import game data …**, open the JSON file, select the saved game and use **Mix**. **Replace** would also clear the game's addresses, pointer scans, hooks, method hooks, favorites and scripts.
+
+Grembyte merges notes with the same title in either mode.
+
+- For ordinary notes, Grembyte appends new sections separated by horizontal rules (`---`).
+- For the note titled `Achievement-Roadmap` in the JSON file, Grembyte matches achievements by name. A check mark in either copy counts as unlocked. Existing hints and order stay as you wrote them. New achievements are added to their sections.
+
+**File → Delete saved entries …** has a column for notes that covers both notes together (see [Cleaning up](data.md#cleaning-up)).

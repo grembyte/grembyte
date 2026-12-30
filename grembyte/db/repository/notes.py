@@ -4,8 +4,9 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
+from grembyte.core.achievement_roadmap import ROADMAP_TITLE
 from grembyte.db.engine import SESSION_LOCAL
 from grembyte.db.models import GameNote
 
@@ -30,6 +31,17 @@ class Note:
 
 def _note(record):
     return Note(record.id, record.title, record.body, record.updated_at)
+
+
+def _process_notes(process_id):
+    return select(GameNote).where(GameNote.process_id == process_id).order_by(GameNote.id)
+
+
+def _separate(notes):
+    """Keep the roadmap out of the regular editor, even if imported first."""
+    regular = [note for note in notes if note.title != ROADMAP_TITLE]
+    roadmap = next((note for note in notes if note.title == ROADMAP_TITLE), None)
+    return regular, roadmap
 
 
 def _sections(text):
@@ -69,41 +81,46 @@ class NoteRepository:
     def list_notes(self, process_id):
         """The notes (Note) of a process, oldest first."""
         with self._sessions() as session:
-            return [_note(record) for record in session.scalars(
-                select(GameNote).where(GameNote.process_id == process_id)
-                .order_by(GameNote.id))]
+            return [_note(record) for record in session.scalars(_process_notes(process_id))]
+
+    def window_notes(self, process_id):
+        """The oldest regular note and the roadmap, either of which may be absent."""
+        regular, roadmap = _separate(self.list_notes(process_id))
+        return regular[0] if regular else None, roadmap
 
     def first_note(self, process_id):
-        """The oldest note of a process (the one the notes window shows), or None."""
-        notes = self.list_notes(process_id)
-        return notes[0] if notes else None
+        """The oldest regular note of a process, or None."""
+        return self.window_notes(process_id)[0]
 
     def save_first_note(self, process_id, body):
-        """Save ``body`` as the oldest note, or remove it when it is empty.
+        """Save the oldest regular note without changing the roadmap."""
+        return self.save_notes(process_id, body=body)
 
-        An emptied note the process has further notes of (from an import) is
-        kept empty, so that the window does not show the next one instead.
-        """
+    def save_notes(self, process_id, body=None, roadmap=None):
+        """Save both notes atomically. None leaves the corresponding note alone."""
         with self._sessions() as session:
-            record = session.scalars(select(GameNote).where(
-                GameNote.process_id == process_id).order_by(GameNote.id)).first()
-            if not body.strip(BLANK):
-                if record is None:
-                    return None
-                others = session.scalar(select(func.count()).select_from(GameNote).where(
-                    GameNote.process_id == process_id, GameNote.id != record.id))
-                if not others:
-                    session.delete(record)
-                    session.commit()
-                    return None
-                if record.body:
-                    record.body = ""
-                    session.commit()
-                return None
-            if record is None:
-                record = GameNote(process_id=process_id, title="", body=body)
-                session.add(record)
-            elif record.body != body:
-                record.body = body
+            regular, checklist = _separate(session.scalars(_process_notes(process_id)).all())
+            record = regular[0] if regular else None
+            if body is not None:
+                # Keep an empty first note if another regular note would take its place.
+                record = _save_note(session, process_id, record, "", body, keep=len(regular) > 1)
+            if roadmap is not None:
+                _save_note(session, process_id, checklist, ROADMAP_TITLE, roadmap)
             session.commit()
-            return _note(record)
+            return _note(record) if record is not None else None
+
+
+def _save_note(session, process_id, record, title, body, keep=False):
+    if not body.strip(BLANK):
+        if record is not None:
+            if keep:
+                record.body = ""
+            else:
+                session.delete(record)
+        return None
+    if record is None:
+        record = GameNote(process_id=process_id, title=title, body=body)
+        session.add(record)
+    elif record.body != body:
+        record.body = body
+    return record

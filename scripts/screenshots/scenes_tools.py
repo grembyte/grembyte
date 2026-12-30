@@ -887,19 +887,33 @@ _NOTES = """## Gold
 """
 
 
-class _NoteRepository:
-    """One note in memory; the picture needs no database."""
+_ROADMAP = """## Chapter 1 · The village
+- [x] Setting out – Leave the village.
+- [x] Well equipped – Buy a weapon.
+- [ ] A good start – Collect 500 gold.
 
-    def __init__(self, body):
+## Chapter 2 · The mines
+- [ ] A way in – Find the key to the abandoned mine.
+- [ ] Treasure hunter – Open all five chests in the mine.
+- [ ] Into the light – Defeat the guardian and return to the village.
+"""
+
+
+class _NoteRepository:
+    """Two notes in memory for the preview and the checklist."""
+
+    def __init__(self):
         # pylint: disable=import-outside-toplevel
+        from grembyte.core.achievement_roadmap import ROADMAP_TITLE
         from grembyte.db.repository.notes import Note
 
-        self.note = Note(1, "", body)
+        self.note = Note(1, "", _NOTES)
+        self.roadmap = Note(2, ROADMAP_TITLE, _ROADMAP)
 
-    def first_note(self, _process_id):
-        return self.note
+    def window_notes(self, _process_id):
+        return self.note, self.roadmap
 
-    def save_first_note(self, _process_id, _body):
+    def save_notes(self, _process_id, body=None, roadmap=None):
         return self.note
 
 
@@ -916,10 +930,22 @@ def game_notes(studio):
     window = studio.show_attached()
     _fill(window)
     dialog = GameNotesDialog(studio.translations, 1, DEMO_NAME,
-                             repository=_NoteRepository(_NOTES), parent=window)
+                             repository=_NoteRepository(), parent=window)
     dialog.tabs.setCurrentIndex(1)
     host = window.dock_manager.host(RIGHT)
     host.pin(dialog)
     window.resizeDocks([host], [520], Qt.Orientation.Horizontal)
     settle()
     return window
+
+
+@scene("game-notes-roadmap", size=(480, 570),
+       description="An achievement roadmap with two completed tasks")
+def game_notes_roadmap(studio):
+    """The interactive checklist beside the two regular Markdown tabs."""
+    # pylint: disable=import-outside-toplevel
+    from grembyte.ui.widgets.game_notes import GameNotesDialog
+
+    dialog = GameNotesDialog(studio.translations, 1, DEMO_NAME, repository=_NoteRepository())
+    dialog.tabs.setCurrentWidget(dialog.roadmap)
+    return studio.keep(dialog)

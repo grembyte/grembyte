@@ -28,6 +28,7 @@ from pathlib import PurePath
 
 from sqlalchemy import DateTime, delete, func, select
 
+from grembyte.core.achievement_roadmap import ROADMAP_TITLE, merged_roadmap
 from grembyte.core.messages import LocalizedError
 from grembyte.db.engine import SESSION_LOCAL
 from grembyte.db.models import (
@@ -480,8 +481,8 @@ def _merge_notes(session, process_id, rows, result):
     """Merge the exported notes ``rows`` into the notes of the process ``process_id``.
 
     A note goes into the process's oldest note of the same title: its text is
-    appended (see merged_text) unless the note holds it already. A note of a
-    title the process has none of is added. Nothing is deleted.
+    appended (see merged_text) unless the note holds it already. Roadmaps
+    combine progress by achievement title. A new title adds a note.
     """
     by_title = {}
     for record in session.scalars(
@@ -501,7 +502,8 @@ def _merge_notes(session, process_id, rows, result):
             by_title[title] = record
             result.added["notes"] += 1
             continue
-        text = merged_text(target.body, row.get("body"))
+        merge = merged_roadmap if title == ROADMAP_TITLE else merged_text
+        text = merge(target.body, row.get("body"))
         if text is None:
             result.skipped["notes"] += 1
         else:

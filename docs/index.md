@@ -99,7 +99,7 @@ markdown="span">
 
     ---
 
-    Note per game in Markdown which classes hold the values and which methods give gold, experience or items, docked beside the main window.
+    Keep Markdown notes beside the main window and tick off achievements as you unlock them in each game.
 
     [:octicons-arrow-right-24: Notes](guide/notes.md)
 

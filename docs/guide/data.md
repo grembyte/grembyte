@@ -7,7 +7,7 @@ Grembyte identifies a game by its program and keeps for it:
 - tracked addresses with their pointer chains and frozen values,
 - hooks and method hooks,
 - scripts,
-- [notes](notes.md) in Markdown,
+- [Markdown notes and an achievement roadmap](notes.md),
 - favorites and the chosen assemblies,
 - catalogs read from Unity and Unreal games (in a cache in Grembyte's data folder, see [files](../reference/files.md)), so the catalog also opens offline.
 
@@ -26,7 +26,7 @@ When the attached game exits, Grembyte resets the window within a second: scans,
 
 **File → Import game data …** puts the entries of a file into one saved program, whatever path they were exported from – useful when a game moved, or for another computer. It either replaces what the program holds or mixes the file's entries in, leaving out those it holds already. A template in the file is linked to a local one with the same name and code, otherwise added (under a new name if the name is taken).
 
-Notes are never deleted by an import, not even by **Replace**: a note of the file is merged into the program's note: the parts of its text between lines (`---`) that the note does not hold yet are appended below such a line. A program without notes takes them as they are.
+Both **Mix** and **Replace** keep your notes. Grembyte adds notes with new titles and appends any new sections between horizontal rules (`---`) to ordinary notes with matching titles. For the [achievement roadmap](notes.md#achievement-roadmap), it combines check marks by achievement name and adds new tasks. Use **Mix** for a roadmap file to keep the rest of the game's data.
 
 ## Where exports go
 
