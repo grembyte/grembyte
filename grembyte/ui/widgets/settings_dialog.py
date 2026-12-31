@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-modul
 )
 
 from grembyte.core import settings
+from grembyte.platform import kde
+from grembyte.ui.widgets.code_explorer import BoundedComboBox
 from grembyte.ui.widgets.dialog_buttons import dialog_button_row
 from grembyte.ui.widgets.icons import material_icon, set_button_icon, theme_color
 from grembyte.ui.widgets.labels import WrappedLabel
@@ -28,7 +30,7 @@ from grembyte.ui.widgets.spin_boxes import SpinBox
 # (category, icon, keys): a page each, listed on the left in this order
 _SETTING_CATEGORIES = (
     ("general", "settings", ("activity_log", "refresh_interval_ms", "language", "ui_scale",
-                                    "hotkey_sounds")),
+                             "hotkey_sounds", "hotkey_overlay", "hotkey_overlay_position")),
     ("scan", "search", ("scan_aligned",)),
     ("pointer", "link", ("pointer_max_results", "pointer_stacks", "pointer_location_step",
                          "pointer_value_alignment")),
@@ -98,6 +100,9 @@ class SettingsDialog(QDialog):
         """The page of ``category``: a form of its settings, scrolled when it gets long."""
         form_widget = QWidget()
         form = QFormLayout(form_widget)
+        if category == "general":
+            # Keep the preview button reachable in narrow windows.
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         for key in keys:
             setting = settings.BY_KEY[key]
             if key == "hook_repatch":
@@ -112,13 +117,33 @@ class SettingsDialog(QDialog):
             tooltip = self.translations[f"settings.{setting.key}_tooltip"]
             label.setToolTip(tooltip)
             editor.setToolTip(tooltip)
-            form.addRow(label, editor)
+            field = self._position_row(editor) if key == "hotkey_overlay_position" else editor
+            form.addRow(label, field)
+            if key in ("hotkey_overlay", "hotkey_overlay_position") and not kde.is_plasma():
+                form.setRowVisible(field, False)
         page = QScrollArea()
         page.setObjectName(f"settings_category_{category}")
         page.setWidgetResizable(True)
         page.setFrameShape(QFrame.Shape.NoFrame)
         page.setWidget(form_widget)
         return page
+
+    def _position_row(self, editor):
+        """Preview the current choice without saving it or running a script."""
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(editor, 1)
+        self.overlay_preview = QPushButton(self.translations["settings.overlay_preview"])
+        self.overlay_preview.setAutoDefault(False)
+        set_button_icon(self.overlay_preview, "visibility")
+        self.overlay_preview.clicked.connect(lambda: kde.show_osd(
+            self.translations["settings.overlay_sample"], editor.currentData()))
+        layout.addWidget(self.overlay_preview)
+        enabled = self.editors["hotkey_overlay"]
+        row.setEnabled(enabled.isChecked())
+        enabled.toggled.connect(row.setEnabled)
+        return row
 
     def _editor(self, setting):
         if setting.kind == settings.BOOL:
@@ -132,7 +157,7 @@ class SettingsDialog(QDialog):
                 editor.setSpecialValueText(self.translations[f"settings.{setting.key}_off"])
             editor.valueChanged.connect(lambda _value: self._update_restart())
             return editor
-        editor = QComboBox()
+        editor = BoundedComboBox() if setting.key == "hotkey_overlay_position" else QComboBox()
         for choice in setting.choices:
             editor.addItem(self.translations[f"settings.{setting.key}_{choice}"], choice)
         editor.currentIndexChanged.connect(lambda _index: self._update_restart())

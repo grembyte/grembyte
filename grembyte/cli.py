@@ -597,8 +597,8 @@ class AttachedGame:
         self.hotkeyed = {}
         self.specs = {}
         self.hotkeys = None
-        # The scripts a hotkey started whose run is due: they sound once it is in
-        self.hotkey_runs = set()
+        # Script id -> label at the time the hotkey started the pending run
+        self.hotkey_runs = {}
 
     def start(self):
         # pylint: disable=import-outside-toplevel
@@ -648,6 +648,7 @@ class AttachedGame:
         self.saved[kind] = {}
         if kind == "scripts":
             self.hotkeyed = {}
+            self.hotkey_runs.clear()
             self.specs = {}
         if kind == "hooks":
             worker = create_hook_worker(self.backend, self.pid)
@@ -710,26 +711,26 @@ class AttachedGame:
             if spec is not None and spec.mode == "repeat":
                 self._toggle(worker, item_id, spec, hotkey)
                 continue
-            say("cli.hotkey_pressed", hotkey=hotkey, label=self._label("scripts", item_id))
-            self.hotkey_runs.add(item_id)
+            label = self._label("scripts", item_id)
+            say("cli.hotkey_pressed", hotkey=hotkey, label=label)
+            self.hotkey_runs[item_id] = label
             worker.run_now(item_id)
 
     def _toggle(self, worker, item_id, spec, hotkey):
-        """A repeating script's hotkey: pause or resume it, saved as the
-        window's pause button saves it, with the sound of switching off or on."""
+        """Pause or resume a repeating script and save the change as the window does."""
         # pylint: disable=import-outside-toplevel
         import dataclasses
-        from grembyte.core import settings, sounds
+        from grembyte.core import hotkeys
         spec = dataclasses.replace(spec, enabled=not spec.enabled)
         self.specs[item_id] = spec
         worker.update_script(item_id, spec)
         saved = self.saved["scripts"].get(item_id)
         if saved is not None:
             self.script_repository.update_script(saved.id, enabled=spec.enabled)
+        label = self._label("scripts", item_id)
         say("cli.hotkey_resumed" if spec.enabled else "cli.hotkey_paused", hotkey=hotkey,
-            label=self._label("scripts", item_id))
-        if settings.get("hotkey_sounds"):
-            sounds.play(sounds.ON if spec.enabled else sounds.OFF)
+            label=label)
+        hotkeys.report_toggle(label, spec.enabled)
 
     def _label(self, kind, item_id):
         saved = self.saved[kind].get(item_id)
@@ -803,20 +804,17 @@ class AttachedGame:
 
     def _on_script_failed(self, item_id, message):
         say("cli.script_failed", label=self._label("scripts", item_id), message=message)
-        self._sound(item_id, error=message or True)
+        self._report_hotkey_run(item_id, error=message or True)
 
-    def _sound(self, item_id, result=None, error=None):
-        """The sound of a run a hotkey started (see grembyte.core.sounds)."""
+    def _report_hotkey_run(self, item_id, result=None, error=None):
         # pylint: disable=import-outside-toplevel
-        from grembyte.core import settings, sounds
-        if item_id not in self.hotkey_runs:
-            return
-        self.hotkey_runs.discard(item_id)
-        if settings.get("hotkey_sounds"):
-            sounds.play(sounds.feedback(result, error))
+        from grembyte.core import hotkeys
+        label = self.hotkey_runs.pop(item_id, None)
+        if label is not None:
+            hotkeys.report_run(label, result, error)
 
     def _on_script_ran(self, item_id, result):
-        self._sound(item_id, result.get("result"), result.get("error"))
+        self._report_hotkey_run(item_id, result.get("result"), result.get("error"))
         if result.get("error"):
             say("cli.script_failed", label=self._label("scripts", item_id),
                 message=result["error"])

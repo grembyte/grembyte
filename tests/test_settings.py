@@ -29,6 +29,8 @@ def fixture_repository(tmp_path):
 
 def test_values_start_at_their_defaults():
     assert settings.get("activity_log") is False
+    assert settings.get("hotkey_overlay") is True
+    assert settings.get("hotkey_overlay_position") == "plasma"
     assert settings.get("wine_trace_limit") == 5000
     assert settings.get("trace_sequence") == 100_000
     assert settings.get("hook_short_jump") is False
@@ -105,6 +107,62 @@ def test_the_window_saves_applies_and_resets(repository, qt_app, translations):
     dialog = SettingsDialog(translations, repository)
     dialog.show_defaults()
     assert dialog.chosen() == {setting.key: setting.default for setting in settings.SETTINGS}
+
+
+def test_only_plasma_shows_the_overlay_setting(qt_app, translations, repository, monkeypatch):
+    # pylint: disable=unused-argument,import-outside-toplevel,protected-access
+    from grembyte.platform import kde
+    from grembyte.ui.widgets.settings_dialog import SettingsDialog
+
+    monkeypatch.setattr(kde, "is_plasma", lambda: True)
+    dialog = SettingsDialog(translations, repository)
+    overlay = dialog.editors["hotkey_overlay"]
+    assert overlay.isVisibleTo(dialog) and overlay.isChecked()
+    position = dialog.editors["hotkey_overlay_position"]
+    assert position.currentData() == "plasma" and position.isEnabled()
+    overlay.setChecked(False)
+    assert not position.isEnabled() and not dialog.overlay_preview.isEnabled()
+    dialog._save()
+    assert dialog.changed == {"hotkey_overlay": False}
+    assert settings.get("hotkey_sounds") is True
+    assert repository.load()["hotkey_overlay"] is False
+
+    monkeypatch.setattr(kde, "is_plasma", lambda: False)
+    dialog = SettingsDialog(translations, repository)
+    assert not dialog.editors["hotkey_overlay"].isVisibleTo(dialog)
+    assert not dialog.editors["hotkey_overlay_position"].isVisibleTo(dialog)
+    assert not dialog.overlay_preview.isVisibleTo(dialog)
+    assert dialog.editors["hotkey_sounds"].isVisibleTo(dialog)
+
+
+def test_overlay_position_can_be_previewed_before_saving(qt_app, translations, repository,
+                                                        monkeypatch):
+    # pylint: disable=unused-argument,import-outside-toplevel,protected-access
+    from grembyte.platform import kde
+    from grembyte.ui.widgets.settings_dialog import SettingsDialog
+
+    previews = []
+    monkeypatch.setattr(kde, "is_plasma", lambda: True)
+    monkeypatch.setattr(kde, "show_osd", lambda text, pos: previews.append((text, pos)))
+    settings.load({"hotkey_overlay": False, "hotkey_overlay_position": "invalid"})
+    dialog = SettingsDialog(translations, repository)
+    position = dialog.editors["hotkey_overlay_position"]
+    assert position.currentData() == "plasma"
+    assert not dialog.overlay_preview.isEnabled()
+    dialog.editors["hotkey_overlay"].setChecked(True)
+    position.setCurrentIndex(position.findData("bottom_right"))
+    assert position.currentText() == "Unten rechts"
+    dialog.overlay_preview.click()
+    assert previews == [("Grembyte – Vorschau", "bottom_right")]
+    assert settings.get("hotkey_overlay_position") == "plasma"
+    assert repository.load() == {}
+    dialog._save()
+    assert settings.get("hotkey_overlay_position") == "bottom_right"
+    assert repository.load()["hotkey_overlay_position"] == "bottom_right"
+    dialog = SettingsDialog(translations, repository)
+    assert dialog.editors["hotkey_overlay_position"].currentData() == "bottom_right"
+    dialog.show_defaults()
+    assert dialog.editors["hotkey_overlay_position"].currentData() == "plasma"
 
 
 def test_the_window_leaves_its_widgets_to_qt(qt_app, translations, repository):

@@ -29,7 +29,7 @@ A link, not a copy: it keeps using Grembyte's virtual environment, and updates o
 | Option | Meaning |
 | --- | --- |
 | `--delay SECONDS` | How long to wait after the game was found before attaching (default 5). Raise it for games that load their engine slowly. |
-| `--no-sound` | No [sound](scripts.md#hotkeys) when a hotkey ran its script, for this launch; the setting stays as it is. |
+| `--no-sound` | Mutes [hotkey sounds](scripts.md#hotkeys) for this launch only. The KDE Plasma overlay follows its own [setting](settings.md). |
 | `-h`, `--help` | Show the options. |
 
 Options go before `%command%`, for example `grembyte-cli --delay 15 %command%` (with the full path, unless you linked it as above).

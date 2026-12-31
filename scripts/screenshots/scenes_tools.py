@@ -814,10 +814,14 @@ def log_activity(studio):
 def settings_window(studio):
     """The general settings with their defaults, on the page General."""
     # pylint: disable=import-outside-toplevel
+    from unittest.mock import patch
+
     from grembyte.db.repository.settings import SettingsRepository
     from grembyte.ui.widgets.settings_dialog import SettingsDialog
 
-    dialog = SettingsDialog(studio.translations, SettingsRepository())
+    # Include the overlay option on every machine rendering the guide.
+    with patch("grembyte.platform.kde.is_plasma", return_value=True):
+        dialog = SettingsDialog(studio.translations, SettingsRepository())
     dialog.categories.setCurrentRow(0)
     return studio.keep(dialog)
 

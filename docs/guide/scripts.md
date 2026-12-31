@@ -65,6 +65,9 @@ A script that runs **repeatedly** can have one as well: it **pauses** the script
     ```
 
     The sounds are the freedesktop sound theme's (`bell`, `dialog-warning`, `device-added`, `device-removed`), played by Grembyte through `pw-play` or `paplay`, not by the game. They sound also when the desktop's notification sounds are muted: [Settings](settings.md) → *Sound when a hotkey ran its script* turns them off, `grembyte-cli --no-sound` for one launch.
+- On **KDE Plasma**, an overlay briefly shows the script name and outcome, for example **Speed – Enabled**. A manual script shows **Enabled** for `true`, **Disabled** for `false`, **Completed** for any other successful result, or **Failed** on error. A repeating script shows **Paused** or **Resumed** only when you press the hotkey. The overlay also works with [grembyte-cli](launch-option.md).
+
+    Under [Settings → General](settings.md), you can turn **KDE overlay for script hotkeys** on or off independently of the sound. To move it away from the center, choose an **Overlay position** and click **Preview** before saving. For the eight edge positions, Grembyte shows a click-through window on the screen with the mouse pointer. It uses X11 or XWayland. If the window cannot start, Grembyte falls back to Plasma's default display. Other desktop messages keep their usual position.
 - On Linux, Grembyte reads the keyboard through X11. Games under Wayland run through XWayland, so this covers native games and Proton alike. A game that is a Wayland client itself is not seen.
 
 ## Parameters

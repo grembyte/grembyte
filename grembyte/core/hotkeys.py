@@ -14,7 +14,8 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, QTimer, Signal  # pylint: disable=import-error,no-name-in-module
 
-from grembyte.core import logs, messages
+from grembyte.core import logs, messages, settings, sounds
+from grembyte.platform import kde
 
 # The modifiers in the order Qt writes them
 MODIFIERS = ("ctrl", "shift", "alt", "meta")
@@ -26,6 +27,31 @@ KEYS = (tuple(string.ascii_uppercase) + tuple(string.digits)
 _KEYS = {key.lower(): key for key in KEYS}
 # How often the keyboard is read
 POLL_MS = 30
+# Leave room for the status on the overlay's single line.
+MAX_LABEL = 32
+
+
+def report_run(label, result=None, error=None):
+    """Give feedback once a manual script started by its hotkey has run."""
+    outcome = sounds.feedback(result, error)
+    _report(label, outcome, "failed" if outcome == sounds.ERROR else outcome)
+
+
+def report_toggle(label, enabled):
+    """Give feedback when a hotkey resumed or paused a repeating script."""
+    _report(label, sounds.ON if enabled else sounds.OFF, "resumed" if enabled else "paused")
+
+
+def _report(label, sound, status):
+    if settings.get("hotkey_sounds"):
+        sounds.play(sound)
+    if settings.get("hotkey_overlay"):
+        label = " ".join(label.split())
+        if len(label) > MAX_LABEL:
+            label = label[:MAX_LABEL - 1].rstrip() + "…"
+        text = messages.text("scripts.hotkey_overlay", label=label,
+                             status=messages.text(f"scripts.status_{status}"))
+        kde.show_osd(text, settings.get("hotkey_overlay_position"))
 
 
 @dataclass(frozen=True)

@@ -104,12 +104,15 @@ def test_manual_and_repeating_scripts_keep_a_hotkey(qt_app):
 def test_the_panel_runs_manual_scripts_by_their_hotkeys(qt_app, monkeypatch):
     # pylint: disable=import-outside-toplevel,unused-argument,protected-access
     from grembyte.core import sounds
+    from grembyte.platform import kde
     from grembyte.ui.widgets import scripts
     from tests.test_hotkeys import FakeKeyboard
 
     keyboard = FakeKeyboard(focused=4242)
     played = []
     monkeypatch.setattr(sounds, "play", played.append)
+    shown = []
+    monkeypatch.setattr(kde, "show_osd", lambda text, position: shown.append((text, position)))
     monkeypatch.setattr(scripts, "ScriptWorker", _FakeScriptWorker)
     monkeypatch.setattr(scripts, "open_reader", lambda: keyboard)
     panel = scripts.ScriptPanel(load_translations("en"))
@@ -131,18 +134,21 @@ def test_the_panel_runs_manual_scripts_by_their_hotkeys(qt_app, monkeypatch):
             ("run", gold, None)]
         assert "Ctrl+G" in panel.log_view.toPlainText()
 
-        # Once the run is in: its sound (a script returning true switched
-        # something on); a run the hotkey did not start makes none
+        # Feedback once the result arrives, only for the run the hotkey started
+        assert not shown
         worker.script_ran.emit(gold, {"result": "true", "error": None})
         assert played == [sounds.ON]
+        assert shown == [("Gold – Enabled", "plasma")]
         worker.script_ran.emit(gold, {"result": "1", "error": None})
         assert played == [sounds.ON]
+        assert shown == [("Gold – Enabled", "plasma")]
         keyboard.down = set()
         panel._hotkeys.poll()
         keyboard.down = {"ctrl", "G"}
         panel._hotkeys.poll()
         worker.script_failed.emit(gold, "ReferenceError: x")
         assert played == [sounds.ON, sounds.ERROR]
+        assert shown[-1] == ("Gold – Failed", "plasma")
 
         # A repeating script's hotkey pauses it and resumes it, with the
         # sounds of switching off and on; listened for while it is paused
@@ -159,6 +165,7 @@ def test_the_panel_runs_manual_scripts_by_their_hotkeys(qt_app, monkeypatch):
             assert played[-1] == sound
         assert "F8: \"Heal\" paused" in panel.log_view.toPlainText()
         assert "F8: \"Heal\" resumed" in panel.log_view.toPlainText()
+        assert shown[2:] == [("Heal – Paused", "plasma"), ("Heal – Resumed", "plasma")]
         # Never run by it
         assert ("run", heal, None) not in worker.requests
 
