@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-modul
 )
 from sqlalchemy.exc import SQLAlchemyError
 
-from grembyte.core import hotkeys, messages, settings, sounds
+from grembyte.core import hotkeys, messages
 from grembyte.features.scripts import (
     HOTKEY_MODES, MIN_REPEAT_SECONDS, MODES, ScriptSpec, ScriptWorker, lookups_to_json,
     params_to_json, spec_from_saved)
@@ -285,8 +285,8 @@ class ScriptPanel(QGroupBox):
         self._worker = None
         # runs manual scripts by their hotkeys while the game has the focus
         self._hotkeys = None
-        # The scripts a hotkey started whose run is due: they sound once it is in
-        self._hotkey_runs = set()
+        # Script id -> label at the time the hotkey started the pending run
+        self._hotkey_runs = {}
         # the inspectors of objects scripts returned (with the worker's agent)
         self.inspections = None
         # objects scripts returned, by their number in the log's links
@@ -872,7 +872,7 @@ class ScriptPanel(QGroupBox):
             self._log(f"{datetime.now().strftime('%H:%M:%S')} " + self.translations[
                 "scripts.hotkey_pressed"].format(hotkey=hotkey, label=label))
             self._set_status(script_id, "running")
-            self._hotkey_runs.add(script_id)
+            self._hotkey_runs[script_id] = label
             self._worker.run_now(script_id)
 
     # ------------------------------------------------------------------
@@ -915,6 +915,7 @@ class ScriptPanel(QGroupBox):
         if row is not None:
             self.table.removeRow(row)
         self._scripts.pop(script_id, None)
+        self._hotkey_runs.pop(script_id, None)
         self.count_changed.emit(len(self._scripts))
         self._update_buttons()
 
@@ -935,7 +936,7 @@ class ScriptPanel(QGroupBox):
         if worker is not self._worker or script_id not in self._scripts:
             return
         message = message.splitlines()[0] if message else message
-        self._sound_hotkey_run(script_id, error=message or True)
+        self._report_hotkey_run(script_id, error=message or True)
         self._set_status(script_id, "failed", message)
         self.status_label.setText(self.translations["scripts.failed"].format(message=message))
 
@@ -976,29 +977,24 @@ class ScriptPanel(QGroupBox):
             state["last"] = run.get("result") or "—"
             if run.get("result"):
                 self._log(f"{time} {label}: = {run['result']}", run.get("target"), label)
-        self._sound_hotkey_run(script_id, run.get("result"), error)
+        self._report_hotkey_run(script_id, run.get("result"), error)
         self._show(script_id)
         if state["status"] == "running":
             self._set_status(script_id, "active" if state["spec"].enabled else "paused")
 
     def _toggle_by_hotkey(self, script_id, spec, hotkey, label):
-        """A repeating script's hotkey: pause it, or resume it (as the pause
-        button does, saved), with the sound of switching off or on."""
+        """Pause or resume a repeating script and save the change as the pause button does."""
         enabled = not spec.enabled
         self._replace_spec(script_id, dataclasses.replace(spec, enabled=enabled))
         key = "scripts.hotkey_resumed" if enabled else "scripts.hotkey_paused"
         self._log(f"{datetime.now().strftime('%H:%M:%S')} "
                   + self.translations[key].format(hotkey=hotkey, label=label))
-        if settings.get("hotkey_sounds"):
-            sounds.play(sounds.ON if enabled else sounds.OFF)
+        hotkeys.report_toggle(label, enabled)
 
-    def _sound_hotkey_run(self, script_id, result=None, error=None):
-        """The sound of a run a hotkey started (see grembyte.core.sounds)."""
-        if script_id not in self._hotkey_runs:
-            return
-        self._hotkey_runs.discard(script_id)
-        if settings.get("hotkey_sounds"):
-            sounds.play(sounds.feedback(result, error))
+    def _report_hotkey_run(self, script_id, result=None, error=None):
+        label = self._hotkey_runs.pop(script_id, None)
+        if label is not None:
+            hotkeys.report_run(label, result, error)
 
     def _on_worker_failed(self, worker, message):
         if worker is not self._worker:

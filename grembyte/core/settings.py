@@ -74,8 +74,12 @@ SETTINGS = (
     Setting("language", CHOICE, "system", choices=("system", "de", "en"), restart=True),
     # Size of the whole interface in percent (Qt's scale factor, read at start)
     Setting("ui_scale", INT, 100, minimum=100, maximum=150, step=10, restart=True),
-    # A short sound once a hotkey ran its script (window and grembyte-cli)
+    # Independent feedback for script hotkeys in the window and grembyte-cli
     Setting("hotkey_sounds", BOOL, True),
+    Setting("hotkey_overlay", BOOL, True),
+    Setting("hotkey_overlay_position", CHOICE, "plasma", choices=(
+        "plasma", "top_left", "top_center", "top_right", "middle_left", "middle_right",
+        "bottom_left", "bottom_center", "bottom_right")),
     Setting("scan_aligned", BOOL, True),
     # Pointer scan: "auto" is the pointer size of the scanned process
     Setting("pointer_location_step", CHOICE, "auto", choices=("auto", "4")),

@@ -1,6 +1,6 @@
 """Short system sounds when a hotkey ran its script.
 
-In a fullscreen game nothing shows that a hotkey did anything; a sound does.
+Sound works independently of the KDE overlay (see grembyte.core.hotkeys).
 It plays in Grembyte's own process, never in the game's, so nothing changes
 under Wine. On Linux ``pw-play`` or ``paplay`` play the freedesktop sound
 theme's file from /usr/share/sounds/freedesktop/stereo/. Not through
@@ -34,7 +34,7 @@ def feedback(result, error=None):
     """The sound of a script run: ERROR, ON (it returned true), OFF (false) or SUCCESS."""
     if error:
         return ERROR
-    text = str(result or "").strip().lower()
+    text = str(result).strip().lower()
     if text == "true":
         return ON
     if text == "false":

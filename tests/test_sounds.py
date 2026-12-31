@@ -8,6 +8,8 @@ def test_a_run_sounds_by_its_outcome():
     assert sounds.feedback("") == sounds.SUCCESS
     assert sounds.feedback(" TRUE ") == sounds.ON
     assert sounds.feedback("false") == sounds.OFF
+    assert sounds.feedback(True) == sounds.ON
+    assert sounds.feedback(False) == sounds.OFF
     assert sounds.feedback("true", error="TypeError: x") == sounds.ERROR
 
 

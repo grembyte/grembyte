@@ -293,7 +293,7 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
     from grembyte.core import messages, sounds
     from grembyte.core import settings as app_settings
     from grembyte.features import scripts
-    from grembyte.platform import keyboard as keyboard_module
+    from grembyte.platform import kde, keyboard as keyboard_module
     from grembyte.ui.localization import load_translations
     from tests.test_hotkeys import FakeKeyboard
 
@@ -341,6 +341,8 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
     keyboard = FakeKeyboard(focused=4242)
     played = []
     monkeypatch.setattr(sounds, "play", played.append)
+    shown = []
+    monkeypatch.setattr(kde, "show_osd", lambda text, position: shown.append((text, position)))
     monkeypatch.setattr(scripts, "ScriptWorker", FakeWorker)
     monkeypatch.setattr(keyboard_module, "open_reader", lambda: keyboard)
 
@@ -366,6 +368,7 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
         keyboard.down = {"ctrl", "G"}
         game.hotkeys.poll()
         assert worker.runs == [(1, None)]
+        assert not shown
         worker.script_ran.emit(1, {"result": "Gold +1000", "error": None})
         worker.script_added.emit(1)
         # A sound for a run the hotkey started, once it is in; none for the others
@@ -373,6 +376,7 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
         worker.script_ran.emit(4, {"result": "tick", "error": None})
         worker.script_ran.emit(1, {"result": "again", "error": None})
         assert played == [sounds.SUCCESS]
+        assert shown == [("Gold – Completed", "plasma")]
         for result, error, sound in (("true", None, sounds.ON), ("false", None, sounds.OFF),
                                      ("", "TypeError: x", sounds.ERROR)):
             keyboard.down = set()
@@ -387,6 +391,8 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
         game.hotkeys.poll()
         worker.script_failed.emit(1, "the session ended")
         assert played[-1] == sounds.ERROR and len(played) == 5
+        assert [text for text, _ in shown[1:]] == [
+            "Gold – Enabled", "Gold – Disabled", "Gold – Failed", "Gold – Failed"]
         # The repeating script: resumed, then paused, saved; never run
         for enabled, sound in ((True, sounds.ON), (False, sounds.OFF)):
             keyboard.down = set()
@@ -397,15 +403,18 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
             assert stored[-1] == (5, {"enabled": enabled})  # the saved row's
             assert played[-1] == sound
         assert (4, None) not in worker.runs
+        assert shown[5:] == [("Regenerate – Resumed", "plasma"),
+                             ("Regenerate – Paused", "plasma")]
         del played[5:]
         # Off in the settings (or by --no-sound): silent
-        app_settings.apply({"hotkey_sounds": False})
+        app_settings.apply({"hotkey_sounds": False, "hotkey_overlay_position": "bottom_right"})
         keyboard.down = set()
         game.hotkeys.poll()
         keyboard.down = {"ctrl", "G"}
         game.hotkeys.poll()
         worker.script_ran.emit(1, {"result": "Gold +1000", "error": None})
         assert len(played) == 5
+        assert shown[7:] == [("Gold – Completed", "bottom_right")]  # --no-sound keeps the overlay
         # What a script looked up is kept with its saved row (by the row's id)
         worker.lookups_learned.emit(4, [["class", "PlayerController"]])
         assert stored[-1] == (5, {"lookups": '[["class", "PlayerController"]]'})

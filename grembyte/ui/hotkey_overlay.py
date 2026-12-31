@@ -1,0 +1,101 @@
+"""A click-through hotkey overlay for X11 and XWayland.
+
+Run by grembyte.platform.kde. Each line on stdin carries the translated text
+and its position. Reuse the window and restart the timer on subsequent presses.
+"""
+
+import json
+import os
+import sys
+
+from PySide6.QtCore import QPoint, QSocketNotifier, Qt, QTimer  # pylint: disable=import-error,no-name-in-module
+from PySide6.QtGui import QCursor  # pylint: disable=import-error,no-name-in-module
+from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-module
+    QApplication, QHBoxLayout, QLabel, QWidget,
+)
+
+from grembyte.ui.styles.themes import ThemeManager
+
+
+MARGIN = 24
+DURATION_MS = 1800
+
+
+def overlay_origin(area, size, position):
+    """Top left of the overlay in the given screen's logical coordinates."""
+    vertical, horizontal = position.split("_")
+    width = max(0, area.width() - size.width())
+    height = max(0, area.height() - size.height())
+    x = {"left": MARGIN, "center": width // 2, "right": width - MARGIN}[horizontal]
+    y = {"top": MARGIN, "middle": height // 2, "bottom": height - MARGIN}[vertical]
+    return area.topLeft() + QPoint(max(0, min(x, width)), max(0, min(y, height)))
+
+
+class HotkeyOverlay(QWidget):
+    """A single line above the game that never takes focus or pointer input."""
+
+    def __init__(self):
+        flags = Qt.WindowType
+        super().__init__(None, flags.Tool | flags.FramelessWindowHint
+                         | flags.X11BypassWindowManagerHint | flags.WindowStaysOnTopHint
+                         | flags.WindowDoesNotAcceptFocus | flags.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        # A translucent top-level label would skip its own background.
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.label = QLabel(self)
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.label)
+        self._themes = ThemeManager()
+        self._timeout = QTimer(self)
+        self._timeout.setSingleShot(True)
+        self._timeout.timeout.connect(self.hide)
+
+    def display(self, text, position):
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        colors = self._themes.load_theme()["colors"]
+        self.label.setStyleSheet(
+            f"background: {colors['surface']}; color: {colors['text']};"
+            f"border: 1px solid {colors['border']}; border-radius: 10px;"
+            "font-size: 16px; font-weight: 600; padding: 11px 18px;")
+        self.label.setText(text)
+        self.setFixedSize(self.label.sizeHint())
+        self.move(overlay_origin(area, self.size(), position))
+        self.show()
+        self.raise_()
+        self._timeout.start(DURATION_MS)
+
+
+def main():
+    """Use xcb even when the main window uses Wayland. Exit on end of input."""
+    app = QApplication([sys.argv[0], "-platform", "xcb;offscreen"])
+    if app.platformName() != "xcb":
+        return 1
+    app.setQuitOnLastWindowClosed(False)
+    overlay = HotkeyOverlay()
+    notifier = QSocketNotifier(sys.stdin.fileno(), QSocketNotifier.Type.Read)
+    buffer = bytearray()
+
+    def read_messages():
+        chunk = os.read(sys.stdin.fileno(), 4096)
+        if not chunk:
+            notifier.setEnabled(False)
+            app.quit()
+            return
+        buffer.extend(chunk)
+        while b"\n" in buffer:
+            line, _, rest = buffer.partition(b"\n")
+            buffer[:] = rest
+            text, position = json.loads(line)
+            overlay.display(text, position)
+            sys.stdout.buffer.write(b"\n")
+            sys.stdout.buffer.flush()
+
+    notifier.activated.connect(read_messages)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -48,6 +48,49 @@ def test_hotkeys_are_read_and_written_as_qt_writes_them():
     assert error.value.key == "error.hotkeys.key"
 
 
+def test_overlay_uses_the_selected_language_and_its_own_setting(monkeypatch):
+    # pylint: disable=import-outside-toplevel
+    from grembyte.core import messages, settings, sounds
+    from grembyte.platform import kde
+    from grembyte.ui.localization import load_translations
+
+    messages.use(load_translations("de"))
+    played, shown = [], []
+    monkeypatch.setattr(sounds, "play", played.append)
+    monkeypatch.setattr(kde, "show_osd", lambda text, position: shown.append((text, position)))
+    try:
+        settings.apply({"hotkey_sounds": False, "hotkey_overlay": True,
+                        "hotkey_overlay_position": "top_left"})
+        hotkeys.report_run("Gold", "100")
+        hotkeys.report_run("Tempo", "true")
+        hotkeys.report_run("Tempo", "false")
+        hotkeys.report_run("Heilen", error="TypeError: x")
+        hotkeys.report_toggle("Heilen", False)
+        hotkeys.report_toggle("Heilen", True)
+        assert [text for text, _ in shown] == [
+            "Gold – Ausgeführt", "Tempo – Aktiviert", "Tempo – Deaktiviert",
+            "Heilen – Fehlgeschlagen", "Heilen – Pausiert", "Heilen – Fortgesetzt"]
+        assert {position for _, position in shown} == {"top_left"}
+        assert not played
+        settings.apply({"hotkey_sounds": True, "hotkey_overlay": False})
+        hotkeys.report_run("Gold")
+        hotkeys.report_toggle("Heilen", False)
+        assert played == [sounds.SUCCESS, sounds.OFF]
+        assert len(shown) == 6
+    finally:
+        settings.reset()
+
+
+def test_a_long_label_leaves_room_for_the_outcome(monkeypatch):
+    # pylint: disable=import-outside-toplevel
+    from grembyte.platform import kde
+
+    shown = []
+    monkeypatch.setattr(kde, "show_osd", lambda text, _position: shown.append(text))
+    hotkeys.report_run("Gold\n" + "x" * 100, error="error")
+    assert shown == ["Gold " + "x" * (hotkeys.MAX_LABEL - 6) + "… – Failed"]
+
+
 def test_a_hotkey_fires_once_per_press_with_exactly_its_modifiers(qt_app):
     # pylint: disable=unused-argument
     keyboard = FakeKeyboard()
