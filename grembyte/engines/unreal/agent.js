@@ -1600,6 +1600,27 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     return item !== null && item.add(ue.objects.itemObject).readPointer().equals(address);
   }
 
+  function cachedObject(cache, key, valid = isObject) {
+    const object = cache.get(key);
+    if (object === undefined)
+      return null;
+    try {
+      if (valid(object))
+        return object;
+    } catch (error) {
+      // Even reading the index can fault after a level change, as can
+      // checking the object's name, outer or class in stillFound.
+      if (error.type !== 'access-violation')
+        throw error;
+    }
+    cache.delete(key);
+    // Even a sub-second snapshot can predate the replacement. Several
+    // objects may have gone together: discard only a snapshot listing it.
+    if (snapshot !== null && snapshot.index.has(Number(object.toString())))
+      snapshot = null;
+    return null;
+  }
+
   function objectAt(index, serial) {
     // The object of a weak pointer (FWeakObjectPtr: index and serial number)
     const item = objectItem(index);
@@ -2846,8 +2867,8 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     reflection();
     const lookup = ['enum', name];
     noteLookup(lookup);
-    const cached = enumsByName.get(name);
-    if (cached !== undefined && isObject(cached))
+    const cached = cachedObject(enumsByName, name);
+    if (cached !== null)
       return cached;
     if (trustedMissing(lookup))
       throw grembyteError('error.unreal.no_enum', { name });
@@ -2872,8 +2893,8 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     reflection();
     const lookup = ['class', name];
     noteLookup(lookup);
-    const cached = classesByName.get(name);
-    if (cached !== undefined && isObject(cached))
+    const cached = cachedObject(classesByName, name);
+    if (cached !== null)
       return cached;
     if (trustedMissing(lookup))
       throw grembyteError('error.unreal.no_class', { name });
@@ -2888,9 +2909,9 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
   // A script looks up the same classes and objects every run (ctx.find,
   // ctx.isPlaying). The monitor records them on the game thread
   // (recordLookups, takeLookups) and has the agent's thread find them before
-  // the next run (prepareLookups), so the game thread finds them cached and
-  // never reads the object table itself: a search there stalled RoboCop for
-  // 130-260 ms about once a minute (2026-11-20). A lookup is
+  // the next run (prepareLookups). Unless a cached object disappears in
+  // between, this avoids a search on the game thread, which stalled RoboCop
+  // for 130-260 ms about once a minute (2026-11-20). A lookup is
   // ['class', name], ['object', className, named], ['objects', className]
   // or ['enum', name] (ctx.enum).
 
@@ -3040,8 +3061,8 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
   function findStruct(name) {
     // A loaded script struct by its name, e.g. "SoftObjectPath".
     reflection();
-    const cached = structsByName.get(name);
-    if (cached !== undefined && isObject(cached))
+    const cached = cachedObject(structsByName, name);
+    if (cached !== null)
       return cached;
     const s = objects();
     for (let i = 0; i < s.address.length; i++) {
@@ -3060,8 +3081,8 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
   const methodsByName = new Map();
 
   function cachedMethod(key, find) {
-    const cached = methodsByName.get(key);
-    if (cached !== undefined && isObject(cached))
+    const cached = cachedObject(methodsByName, key);
+    if (cached !== null)
       return cached;
     const found = find();
     methodsByName.set(key, found);
@@ -3134,8 +3155,8 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
 
   function defaultObject(klass) {
     // The class default object (Default__Name) a class's static functions run on.
-    const cached = defaultObjects.get(klass.toString());
-    if (cached !== undefined && isObject(cached))
+    const cached = cachedObject(defaultObjects, klass.toString());
+    if (cached !== null)
       return cached;
     const found = searchDefaultObject(klass);
     defaultObjects.set(klass.toString(), found);
@@ -3291,10 +3312,9 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     noteLookup(lookup);
     const klass = Number(findClass(className).toString());
     const key = `${className}|${named}`;
-    const cached = foundObjects.get(key);
-    if (cached !== undefined && stillFound(cached, klass, named))
+    const cached = cachedObject(foundObjects, key, object => stillFound(object, klass, named));
+    if (cached !== null)
       return cached;
-    foundObjects.delete(key);
     if (trustedMissing(lookup))
       return null;
     const object = retryFresh(() => searchObjects(klass, named, 1)[0] || null);
