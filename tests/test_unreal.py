@@ -41,6 +41,7 @@ _FAKE_GAME_SOURCE = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 typedef struct Object Object;
@@ -255,8 +256,7 @@ static uint32_t name(const char *text) {
 /* Room for a hero's properties behind the UObject */
 #define OBJECT_SIZE (sizeof(Object) + 0x200)
 
-static Object *object(Object *klass, const char *text, Object *outer) {
-    Object *created = calloc(1, OBJECT_SIZE);
+static Object *register_object(Object *created, Object *klass, const char *text, Object *outer) {
     int32_t index = g_uobject_array.num++;
     created->vtable = (void *)0x1234;
     created->flags = 0x41;
@@ -266,6 +266,10 @@ static Object *object(Object *klass, const char *text, Object *outer) {
     created->outer = outer;
     g_uobject_array.objects[index / 65536][index % 65536].object = created;
     return created;
+}
+
+static Object *object(Object *klass, const char *text, Object *outer) {
+    return register_object(calloc(1, OBJECT_SIZE), klass, text, outer);
 }
 
 static FieldClass *field_class(const char *text) {
@@ -990,6 +994,7 @@ int main(void) {
 
     printf("%d %p\n", getpid(), (void *)&g_gold);
     fflush(stdout);
+    Object *guest = NULL;
     char cmd[16];
     int value;
     while (scanf("%15s %d", cmd, &value) == 2) {
@@ -1059,6 +1064,23 @@ int main(void) {
             /* An item whose object is gone: its memory is no longer mapped */
             int32_t index = g_uobject_array.num++;
             g_uobject_array.objects[index / 65536][index % 65536].object = (Object *)(uintptr_t)0x1000;
+        } else if (strcmp(cmd, "guest") == 0) {
+            /* Retire the guest's page so a cached pointer faults even if a
+               new guest of the same name takes its place immediately. */
+            if (guest != NULL) {
+                g_uobject_array.objects[0][guest->index].object = NULL;
+                if (mprotect(guest, OBJECT_SIZE, PROT_NONE) != 0)
+                    return 1;
+                guest = NULL;
+            }
+            if (value > 0) {
+                guest = mmap(NULL, OBJECT_SIZE, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (guest == MAP_FAILED)
+                    return 1;
+                register_object(guest, bp_hero, "Guest", level);
+                *(int32_t *)((char *)guest + 0x70) = value;
+            }
         } else if (strcmp(cmd, "reclass") == 0) {
             /* The player's memory now holds an object of another class, as
                after the player was freed and the memory given anew */
@@ -2337,6 +2359,67 @@ def test_the_snapshot_skips_an_object_freed_while_it_is_read(tmp_path, qt_app):
         worker.requestInterruption()
         worker.wait(5000)
         target.close()
+
+
+@requires_target
+def test_find_refreshes_an_unreadable_cached_object(tmp_path, qt_app, activity_file):
+    # pylint: disable=import-outside-toplevel
+    from grembyte.core import settings
+    from grembyte.features.scripts import ScriptSpec, ScriptWorker
+
+    target = _Target(_build(tmp_path))
+    target.send("guest", 30)
+    worker = ScriptWorker(target.pid)
+    added, failed, runs = [], {}, []
+    worker.script_added.connect(added.append)
+    worker.script_failed.connect(failed.__setitem__)
+    worker.script_ran.connect(lambda script_id, run: runs.append(run))
+
+    def run(replace_after_prepare=None):
+        runs.clear()
+        worker.run_now(find)
+        if replace_after_prepare is not None:
+            # The worker handles commands in order. Once it adds the next
+            # script, the lookup is ready and the run awaits ProcessEvent.
+            marker = worker.add_script(ScriptSpec("return 0;"))
+            _wait_for(qt_app, lambda: marker in added)
+            target.send("guest", replace_after_prepare)
+        _wait_for(qt_app, lambda: target.send("tick", 0) and runs)
+        assert runs[0]["error"] is None, runs[0]["error"]
+        return runs[0]["result"]
+
+    settings.apply({"script_timings": True})
+    try:
+        worker.start()
+        find = worker.add_script(ScriptSpec("""
+            // Both lookups lose their cached object together.
+            const hero = ctx.find("Hero", "Guest");
+            const guest = ctx.find("BP_Hero_C", "Guest");
+            return hero === null && guest === null ? null : [hero.Health, guest.Health];
+        """))
+        _wait_for(qt_app, lambda: find in added or find in failed)
+        assert not failed
+        assert run() == "30,30"
+        target.send("guest", 45)  # newer than even a sub-second snapshot
+        assert run() == "45,45"
+        assert run() == "45,45"  # the replacement is cached
+        assert run(replace_after_prepare=60) == "60,60"
+        target.send("guest", 0)
+        assert run() == "null"  # gone without a replacement
+    finally:
+        worker.requestInterruption()
+        worker.wait(5000)
+        settings.apply({"script_timings": False})
+        target.close()
+
+    _, replaced, cached, late, gone = [
+        entry for entry in _events(activity_file) if entry.get("pid") == target.pid
+        and entry["event"] == "script_phases"]
+    for phase in (replaced, gone):
+        assert phase["snapshot_count"] == 1
+        assert "game_thread_snapshot_count" not in phase
+    assert late["snapshot_count"] == late["game_thread_snapshot_count"] == 1
+    assert "object_search_count" not in cached
 
 
 @requires_target

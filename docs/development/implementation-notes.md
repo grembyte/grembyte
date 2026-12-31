@@ -504,6 +504,17 @@ measures the offsets of UStruct, FField/FProperty and UFunction on objects every
     class given to another one gets another name). `ctx.forEach` takes a snapshot up to
     a second old as it is; its preparation reads one just before the run.
 
+- **Freed objects in the lookup cache (2026-12-31)** can cause an access violation in
+  `stillFound` before `ctx.find` reaches `retryFresh`, as seen in a report from FFRS.
+  Even `isObject` reads the object's index from an address the game may already have
+  unmapped. During validation, `cachedObject` treats a Frida `access-violation` as a
+  cache miss. It drops the entry and discards any snapshot that still lists that
+  address, even one less than a second old. Several lookups for objects freed together
+  can then share one fresh snapshot. Usually `prepareLookups` does the work. If the
+  object disappears between preparation and `ProcessEvent`, the game thread repeats
+  just the lookup. The stand-in game in `tests/test_unreal.py` uses `mprotect` to make
+  the old address unreadable and tests both timings.
+
 ## Native call diff trace
 
 The engine-independent native counterpart of the Mono trace. Frida's **Stalker** records which
