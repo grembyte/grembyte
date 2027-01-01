@@ -28,6 +28,7 @@ Use of the feature for restoring memory modifications may be detected by anti-ta
 - **Native trace and function monitor** for any engine
 - **Notes per game** with a Markdown preview and an interactive achievement roadmap, dockable beside the main window
 - **Unity (Mono and IL2CPP) and Unreal Engine**: catalog of classes, methods and fields, trace, method monitor, object inspector (with changing fields), object browser and reference graph (Mono and Unreal), method hooks and calls; GAS attributes for Unreal
+- [Explore data types](docs/engines/index.md#data-type-explorer) to see inherited fields, enum values and methods, then follow a class to its live objects in Mono and Unreal games.
 - [Compare object fields](docs/engines/index.md#compare-field-values) before and after an action and [track a numeric field](docs/guide/addresses.md#tracking-a-field-path) through nested objects, arrays and lists by index or integer ID.
 - **Wine and Proton** support through Frida's Windows gadget
 - Memory viewer, sessions, activity log, export and import per game, color themes, German and English

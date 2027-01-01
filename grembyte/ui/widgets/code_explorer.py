@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, Qt, QThread, Signal  # pylint: disable=import-error,no-name-in-module
+from PySide6.QtCore import QPoint, Qt, QThread, Signal  # pylint: disable=import-error,no-name-in-module
 from PySide6.QtGui import (  # pylint: disable=import-error,no-name-in-module
     QColor,
     QFontDatabase,
@@ -28,14 +28,12 @@ from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-modul
     QDialog,
     QFileDialog,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSplitter,
-    QTableView,
     QTabWidget,
     QTextEdit,
     QVBoxLayout,
@@ -61,7 +59,7 @@ from grembyte.features.pseudocode import render as render_pseudocode
 from grembyte.ui.widgets.code_editor import PseudocodeHighlighter, code_theme_colors
 from grembyte.ui.widgets.icons import set_button_icon
 from grembyte.ui.widgets.labels import DocsHint
-from grembyte.ui.widgets.table import copy_menu, resizable_columns
+from grembyte.ui.widgets.table import RowsModel, rows_table
 from grembyte.ui.workers import keep_until_finished
 
 # The address comment of a pseudocode line
@@ -96,62 +94,6 @@ class CodeIndexWorker(QThread):
         return self.isInterruptionRequested()
 
 
-class _RowsModel(QAbstractTableModel):
-    """Rows of texts by column, with an optional filter by words."""
-
-    def __init__(self, headers, parent=None):
-        super().__init__(parent)
-        self.headers = headers
-        self.rows = []      # (key, cells)
-        self.shown = []     # indexes into rows
-        self._words = []
-
-    def set_rows(self, rows):
-        self.beginResetModel()
-        self.rows = rows
-        self._apply()
-        self.endResetModel()
-
-    def set_filter(self, text):
-        self.beginResetModel()
-        self._words = text.lower().split()
-        self._apply()
-        self.endResetModel()
-
-    def _apply(self):
-        if not self._words:
-            self.shown = list(range(len(self.rows)))
-            return
-        self.shown = [index for index, (_key, cells) in enumerate(self.rows)
-                      if all(word in " ".join(cells).lower() for word in self._words)]
-
-    def key(self, row):
-        return self.rows[self.shown[row]][0]
-
-    def row_of(self, key):
-        for row, index in enumerate(self.shown):
-            if self.rows[index][0] == key:
-                return row
-        return None
-
-    def rowCount(self, parent=QModelIndex()):  # pylint: disable=invalid-name
-        return 0 if parent.isValid() else len(self.shown)
-
-    def columnCount(self, parent=QModelIndex()):  # pylint: disable=invalid-name
-        return 0 if parent.isValid() else len(self.headers)
-
-    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid() or role not in (Qt.ItemDataRole.DisplayRole,
-                                               Qt.ItemDataRole.ToolTipRole):
-            return None
-        return self.rows[self.shown[index.row()]][1][index.column()]
-
-    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):  # pylint: disable=invalid-name
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
-            return self.headers[section]
-        return None
-
-
 class BoundedComboBox(QComboBox):
     """A combo box whose list reaches at most to the bottom of its window.
 
@@ -179,26 +121,6 @@ class BoundedComboBox(QComboBox):
         self.view().setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         super().showPopup()
         self.view().setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-
-
-def _table(model, stretch_column, translations, monospace=False):
-    view = QTableView()
-    view.setModel(model)
-    view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-    view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-    view.setWordWrap(False)
-    view.verticalHeader().setVisible(False)
-    view.verticalHeader().setDefaultSectionSize(24)
-    header = view.horizontalHeader()
-    for column in range(model.columnCount()):
-        header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch
-                                    if column == stretch_column
-                                    else QHeaderView.ResizeMode.Interactive)
-    if monospace:
-        view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-    resizable_columns(view)
-    copy_menu(view, translations)
-    return view
 
 
 class CodeExplorerDialog(QDialog):
@@ -290,9 +212,9 @@ class CodeExplorerDialog(QDialog):
         self.string_filter = QLineEdit()
         self.string_filter.setPlaceholderText(t["code.string_filter"])
         self.string_filter.setClearButtonEnabled(True)
-        self.string_model = _RowsModel([t["code.column_address"], t["code.column_string"]], self)
+        self.string_model = RowsModel([t["code.column_address"], t["code.column_string"]], self)
         self.string_filter.textChanged.connect(self.string_model.set_filter)
-        self.string_view = _table(self.string_model, 1, t)
+        self.string_view = rows_table(self.string_model, 1, t)
         self.string_view.horizontalHeader().resizeSection(0, 130)
         self.string_view.activated.connect(self._string_activated)
         self.string_view.selectionModel().currentRowChanged.connect(
@@ -302,10 +224,10 @@ class CodeExplorerDialog(QDialog):
         self.function_filter = QLineEdit()
         self.function_filter.setPlaceholderText(t["code.function_filter"])
         self.function_filter.setClearButtonEnabled(True)
-        self.function_model = _RowsModel([t["code.column_address"], t["code.column_name"],
+        self.function_model = RowsModel([t["code.column_address"], t["code.column_name"],
                                           t["code.column_size"]], self)
         self.function_filter.textChanged.connect(self.function_model.set_filter)
-        self.function_view = _table(self.function_model, 1, t)
+        self.function_view = rows_table(self.function_model, 1, t)
         self.function_view.horizontalHeader().resizeSection(0, 130)
         self.function_view.activated.connect(
             lambda index: self._show_function(self.function_model.key(index.row())))
@@ -320,9 +242,9 @@ class CodeExplorerDialog(QDialog):
         self.refs_label = QLabel(t["code.references_none"])
         self.refs_label.setWordWrap(True)
         refs_layout.addWidget(self.refs_label)
-        self.ref_model = _RowsModel([t["code.column_address"], t["code.column_function"],
+        self.ref_model = RowsModel([t["code.column_address"], t["code.column_function"],
                                      t["code.column_kind"], t["code.column_instruction"]], self)
-        self.ref_view = _table(self.ref_model, 3, t, monospace=True)
+        self.ref_view = rows_table(self.ref_model, 3, t, monospace=True)
         header = self.ref_view.horizontalHeader()
         header.resizeSection(0, 130)
         header.resizeSection(1, 220)
@@ -355,10 +277,10 @@ class CodeExplorerDialog(QDialog):
         self.back_button.clicked.connect(self._back)
         actions.addWidget(self.back_button)
         function_layout.addLayout(actions)
-        self.line_model = _RowsModel([t["code.column_address"], t["code.column_bytes"],
+        self.line_model = RowsModel([t["code.column_address"], t["code.column_bytes"],
                                       t["code.column_instruction"], t["code.column_comment"]],
                                      self)
-        self.line_view = _table(self.line_model, 3, t, monospace=True)
+        self.line_view = rows_table(self.line_model, 3, t, monospace=True)
         header = self.line_view.horizontalHeader()
         header.resizeSection(0, 130)
         header.resizeSection(1, 190)

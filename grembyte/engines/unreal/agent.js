@@ -1048,6 +1048,100 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     return result;
   }
 
+  // The type explorer also needs packages with no UFunctions. Build its
+  // index once in the short-lived catalog agent, from one object snapshot.
+  const typeGroups = new Map();
+
+  function reflectionKind(klass) {
+    for (const current of superChain(klass)) {
+      if (current === ue.layout.classClass)
+        return 'class';
+      if (current === ue.layout.scriptStruct)
+        return 'struct';
+      if (current === ue.layout.enumClass)
+        return 'enum';
+    }
+    return null;
+  }
+
+  function typeAssemblies() {
+    reflection();
+    const s = objects();
+    typeGroups.clear();
+    for (const [klass, indexes] of s.byClass) {
+      try {
+        const kind = reflectionKind(klass);
+        if (kind === null)
+          continue;
+        for (const i of indexes) {
+          const owner = s.index.get(s.outer[i]);
+          if (owner === undefined || s.outer[owner] !== 0)
+            continue;
+          const packageName = objectName(s, owner);
+          const group = packageGroup(packageName);
+          if (!typeGroups.has(group))
+            typeGroups.set(group, []);
+          typeGroups.get(group).push({ address: s.address[i], name: objectName(s, i),
+                                      package: packageName, kind });
+        }
+      } catch (_error) {
+        // A class may have unloaded since the snapshot.
+      }
+    }
+    return Array.from(typeGroups, ([name, entries]) => ({ name, classes: entries.length }));
+  }
+
+  function typeIndex(assembly) {
+    const result = [];
+    for (const { address, name, package: path, kind } of typeGroups.get(assembly) || []) {
+      try {
+        const object = ptr(address);
+        const parent = kind === 'enum' ? 0 : superOf(address);
+        result.push({ name, kind, path, id: object.toString(),
+                      index: object.add(OBJECT_INDEX).readS32(),
+                      parent: parent === 0 ? null : ptr(parent).toString() });
+      } catch (_error) {
+        // A Blueprint may have unloaded.
+      }
+    }
+    return result;
+  }
+
+  function typeDetails(entry) {
+    reflection();
+    const item = objectItem(entry.index);
+    if (item === null)
+      return null;
+    const klass = item.add(ue.objects.itemObject).readPointer();
+    if (klass.isNull() || klass.toString() !== entry.id
+        || fieldName(klass.add(OBJECT_NAME)) !== entry.name
+        || fieldName(klass.add(OBJECT_OUTER).readPointer().add(OBJECT_NAME)) !== entry.path
+        || reflectionKind(pointerField(klass, OBJECT_CLASS)) !== entry.kind)
+      return null;
+    if (entry.kind === 'enum')
+      return { klass, methods: [], values: enumValues(klass) };
+    const owner = { name: entry.name, package: entry.path };
+    const methods = entry.kind === 'class'
+      ? functionsOf(Number(entry.id)).map(fn => methodEntry(owner, fn)) : [];
+    return { klass, methods };
+  }
+
+  function propertyFlags(field) {
+    const flags = field.property.add(ue.layout.propertyFlags).readU32();
+    const names = [];
+    if (flags & 0x1)
+      names.push('Edit');
+    if (flags & 0x4)
+      names.push(flags & 0x10 ? 'BlueprintReadOnly' : 'BlueprintReadWrite');
+    if (flags & 0x20)
+      names.push('Replicated');
+    if (flags & 0x2000)
+      names.push('Transient');
+    if (flags & 0x1000000)
+      names.push('SaveGame');
+    return names;
+  }
+
   function functionInfo(fn) {
     // { flags, code, script } of a UFunction: its FunctionFlags, Func, and
     // the size of its Blueprint bytecode.
@@ -4067,6 +4161,10 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     compile,
     resolve,
     assemblies,
+    typeAssemblies,
+    typeIndex,
+    typeDetails,
+    propertyFlags,
     classes,
     fields,
     enumValuesNamed,

@@ -1013,6 +1013,57 @@ function staticFields(className) {
   });
 }
 
+function typeDetails(entry) {
+  // The index comes from a different agent. Only use classes looked up and
+  // verified again by the adapter. A level change may have unloaded a type.
+  return engine.onRuntimeThread(() => {
+    const details = engine.typeDetails(entry);
+    if (details === null)
+      return null;
+    const { klass, methods, base, flags, values } = details;
+    const unreal = engine.id === 'unreal';
+    const result = { methods, base, flags, values, fields: [], parents: [], statics: {} };
+    if (entry.kind === 'enum' && unreal)
+      return result;  // UEnum isn't a UStruct.
+    const owners = new Map();
+    for (const owner of engine.classChain(klass)) {
+      const id = owner.toString();
+      const name = engine.layout(owner).name;
+      owners.set(id, name);
+      if (!owner.equals(klass))
+        result.parents.push({ id, name });
+    }
+    for (const field of engine.layout(klass).fields) {
+      const owner = field.owner.toString();
+      const row = { name: field.name, type: field.type.name, offset: field.offset,
+                    storage: field.storage || '', owner, declared: owners.get(owner) };
+      if (field.type.klass && !field.type.klass.isNull())
+        row.target = field.type.klass.toString();
+      if (unreal)
+        row.flags = engine.propertyFlags(field);
+      // An open generic definition has no static data of its own.
+      if (field.storage === 'data' && !/[<\x60]/.test(row.declared)) {
+        if (!(owner in result.statics)) {
+          try {
+            const data = engine.staticData(field.owner);
+            result.statics[owner] = data === null ? null : data.toString();
+          } catch (_error) {
+            result.statics[owner] = null;
+          }
+        }
+        const data = result.statics[owner];
+        if (data !== null) {
+          const at = ptr(data).add(field.offset);
+          row.address = at.toString();
+          row.value = safely(() => readValue(field.type, at)).text;
+        }
+      }
+      result.fields.push(row);
+    }
+    return result;
+  });
+}
+
 // --- Members of a class, for the completion of code fields -----------------------
 // (see grembyte/ui/widgets/code_completion.py). Metadata only: no game code runs.
 
@@ -3094,6 +3145,7 @@ rpc.exports = {
   removeMonitor,
   inspect,
   staticFields,
+  typeDetails,
   fullText,
   evaluate,
   describeCall,

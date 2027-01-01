@@ -33,6 +33,8 @@ const il2cpp = (() => {
       imageClass: fn('il2cpp_image_get_class', 'pointer', ['pointer', 'size_t']),
       classType: fn('il2cpp_class_get_type', 'pointer', ['pointer']),
       classIsGeneric: fn('il2cpp_class_is_generic', 'bool', ['pointer']),
+      hasAttribute: optional(() => fn('il2cpp_class_has_attribute', 'bool',
+        ['pointer', 'pointer'])),
       classMethods: fn('il2cpp_class_get_methods', 'pointer', ['pointer', 'pointer']),
       typeName: fn('il2cpp_type_get_name', 'pointer', ['pointer']),
       methodName: fn('il2cpp_method_get_name', 'pointer', ['pointer']),
@@ -178,7 +180,7 @@ const il2cpp = (() => {
           break;
         methods.push(method);
       }
-      visit(klass, methods);
+      visit(klass, methods, i);
     }
   }
 
@@ -577,6 +579,35 @@ const il2cpp = (() => {
     }));
   }
 
+  function typeIndex(assembly) {
+    const o = objectsApi();
+    const result = [];
+    eachClass(imageNamed(assembly).image, (klass, _methods, index) => {
+      result.push(managedType(o, klass, classNameOf(klass)[0], index));
+    }, false);
+    return result;
+  }
+
+  function typeDetails(entry) {
+    const o = objectsApi();
+    const image = imageNamed(entry.assembly).image;
+    if (entry.index < 0 || entry.index >= api.classCount(image).toNumber())
+      return null;
+    const klass = api.imageClass(image, entry.index);
+    if (klass.isNull() || klass.toString() !== entry.id || classNameOf(klass)[0] !== entry.name)
+      return null;
+    const details = { klass, methods: declaredMethods(api, klass, methodEntry) };
+    if (o.isEnum(klass)) {
+      details.base = ownedText(api.typeName(o.enumBase(klass)));
+      if (api.hasAttribute !== null) {
+        const flags = o.classFromName(api.corlib(), Memory.allocUtf8String('System'),
+          Memory.allocUtf8String('FlagsAttribute'));
+        details.flags = !flags.isNull() && api.hasAttribute(klass, flags);
+      }
+    }
+    return details;
+  }
+
   function classes(assembly) {
     // [[class name, [method entry, ...]], ...] as Mono's catalog
     requireRuntime();
@@ -842,7 +873,7 @@ const il2cpp = (() => {
   }
 
   function layout(klass) {
-    // { name, valueType, rank, fields: [{ name, type, offset, static, owner?,
+    // { name, valueType, rank, fields: [{ name, type, offset, static, owner,
     // storage? }] } with inherited fields first, as Mono's (cached)
     const key = klass.toString();
     let result = layouts.get(key);
@@ -863,13 +894,13 @@ const il2cpp = (() => {
         const flags = o.fieldFlags(field);
         const offset = o.fieldOffset(field).toNumber();
         const entry = {
+          owner: current,
           name: text(o.fieldName(field)),
           type: typeInfo(o.fieldType(field)),
           offset,
           static: (flags & FIELD_STATIC) !== 0
         };
         if (entry.static) {
-          entry.owner = current;
           entry.storage = (flags & FIELD_LITERAL) !== 0 ? 'const'
             : (offset >>> 0) === THREAD_STATIC ? 'thread' : 'data';
         }
@@ -1370,6 +1401,8 @@ const il2cpp = (() => {
     compile,
     resolve,
     assemblies,
+    typeIndex,
+    typeDetails,
     classes,
     fields,
     // The names of an enum's values are in the metadata's constants, which

@@ -42,7 +42,11 @@ Naming (``NAMING``), safe in exception handlers on game threads:
 Catalog (``CATALOG``): ``assemblies()`` (with the MVID the catalog cache
 keys them by), ``classes(assembly)`` (with the methods' ECMA-335 flags) and
 ``fields(assembly)`` (the fields each class declares: name, type, offset,
-static, storage). For the
+static, storage). The type explorer reads ``typeIndex(assembly)`` (name, kind,
+runtime id, parent id and lookup index), then ``typeDetails(entry)`` on a
+runtime thread (verified class, declared methods and enum metadata). Unreal
+also has ``typeAssemblies()`` to include packages without methods and
+``propertyFlags(field)`` for its reflected fields. For the
 call graph (``CALL_GRAPH``): ``methodBodies(assembly, tokens)`` (their IL code, see
 grembyte.features.call_graph) and ``resolveTokens(assembly, tokens)`` (the
 methods tokens in that code name); Unreal, without IL, has

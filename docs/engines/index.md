@@ -11,6 +11,7 @@ Which of Grembyte's engine tools are available for games built on each engine. T
 | Grembyte tool | Unity (Mono) | Unity (IL2CPP) | Unreal Engine |
 | --- | :---: | :---: | :---: |
 | [Catalog](#catalog) of classes and methods | :material-check: | :material-check: | :material-check: |
+| [Data type explorer](#data-type-explorer) | :material-check: | :material-check: | :material-check: |
 | [Assemblies / packages](#assemblies) | :material-check: | :material-check: | :material-check: |
 | [Trace](#trace) | :material-check: | :material-check: | :material-check: |
 | [Method monitor](#method-monitor) | :material-check: | :material-check: | :material-check: |
@@ -40,9 +41,24 @@ The engine pages describe the details: [Unity (Mono)](unity-mono.md), [Unity (IL
 
 A catalog read once is cached; **View → Catalog (offline) …** opens it without the game running.
 
+## Data type explorer
+
+Open **View → Data type explorer …** while attached to a game. The list includes classes, structs and enums even when they have no methods or live instances. Search by name, kind or assembly (package in Unreal). Every word must match, and you can use `*` and `?` as in the catalog.
+
+For example, in GrembyteQuest, select `GameState` and double-click the `Player` field to open `Character`. Select **Objects of the class …** to find the player and enemies in the [object browser](../guide/object-browser.md). Open an instance there to see its current values in the [object inspector](#object-inspector). This route to live objects works with Mono and Unreal.
+
+The filter on the right searches the selected type's members and values.
+
+- **Fields** shows types, offsets and which type declared each field. Double-click **Declared in** to visit that type. Double-click elsewhere on a field to follow its type when it can be identified in the list. Unreal fields show selected property flags such as `BlueprintReadWrite` and `Replicated`.
+- **Methods** lists the methods declared by the type. Double-click a method to select the corresponding overload in the [catalog](#catalog).
+- **Inheritance** shows the base types and the direct subclasses in the loaded list. Double-click a row to go to that type. If a base type is missing from the list, check the [assembly selection](#assemblies) or enable **Framework & libraries**.
+- **Enum values** lists the names and numbers available from Mono and Unreal. IL2CPP exposes the literal field names but the adapter cannot read their numbers. Unity enums show their underlying type and, when the runtime exposes the attribute, `[Flags]`.
+
+For Unity, the heading shows the address of the type's static data when available. Static fields show their values and addresses together. Constants, thread-local fields and open generic definitions have no shared value to display. **Refresh** reads the selected type again. **Reload** rebuilds the list from the game, for example after a level change.
+
 ## Assemblies
 
-**View → Assemblies …** limits the catalog and the trace to chosen assemblies (Unreal: packages). The choice is saved per program. Without a choice both use all of the game's assemblies, and leave out those of the engine and the framework.
+**View → Assemblies …** limits the catalog, data type explorer and trace to chosen assemblies (packages in Unreal). The choice is saved per program. By default these tools read the game's own assemblies and leave out the engine and framework.
 
 <figure markdown="span">
   ![Assemblies](../assets/screenshots/assemblies-dark.webp#only-dark){ width="560" }

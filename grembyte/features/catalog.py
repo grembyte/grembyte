@@ -24,8 +24,8 @@ from grembyte.features import catalog_cache, games
 from grembyte.features.assemblies import chosen_assemblies
 
 
-# What a catalog lists
-METHODS, FIELDS = "methods", "fields"
+# What a catalog lists. Type identities belong to the running game only.
+METHODS, FIELDS, TYPES = "methods", "fields", "types"
 
 # Also the call graph's agent (see grembyte.features.call_graph)
 AGENT_SOURCE = ENGINE_AGENT_SOURCE + load_agent_source(__file__)
@@ -197,6 +197,8 @@ def catalog_fields(assembly, classes, engine="mono"):
 
 
 def _catalog_entries(kind, assembly, classes, engine):
+    if kind == TYPES:
+        return [dict(entry, assembly=assembly) for entry in classes]
     if kind == FIELDS:
         return catalog_fields(assembly, classes, engine)
     return catalog_methods(assembly, classes, engine)
@@ -215,7 +217,8 @@ class CatalogWorker(QThread):
     An assembly read before in the same build comes from the catalog cache
     (see grembyte.features.catalog_cache), announced by ``assembly_cached``
     before its ``assembly_loaded``; ``fresh`` reads every one anew. ``kind``
-    is METHODS (CatalogMethods) or FIELDS (CatalogFields).
+    is METHODS (CatalogMethods), FIELDS (CatalogFields) or TYPES (the live
+    type index for the data type explorer, never cached).
     """
 
     assemblies_found = Signal(object)
@@ -228,11 +231,12 @@ class CatalogWorker(QThread):
     catalog_failed = Signal(str)
 
     def __init__(self, pid, assemblies=None, parent=None, engine=None, selection=(),
-                 fresh=False, kind=METHODS):
+                 fresh=False, kind=METHODS, framework=False):
         # pylint: disable=too-many-arguments,too-many-positional-arguments
         super().__init__(parent)
         self.pid = pid
         self.kind = kind
+        self.framework = framework
         self.assemblies = assemblies
         self.selection = frozenset(selection)
         self.fresh = fresh
@@ -250,13 +254,17 @@ class CatalogWorker(QThread):
             script = session.create_script(AGENT_SOURCE)
             script.load()
             api = script.exports_sync
-            found = api.assemblies()
-            games.remember(self.pid, self.engine.id, found)
+            if self.kind == TYPES:
+                found = api.type_assemblies()
+            else:
+                found = api.assemblies()
+                games.remember(self.pid, self.engine.id, found)
             self.assemblies_found.emit(found)
             names = self.assemblies
             if names is None:
-                names = chosen_assemblies([a["name"] for a in found], self.selection,
-                                          self.engine)
+                names = [a["name"] for a in found]
+                if self.selection or not self.framework:
+                    names = chosen_assemblies(names, self.selection, self.engine)
             mvids = {a["name"]: a.get("mvid") for a in found}
             for name in names:
                 if self.isInterruptionRequested() or self._detached.is_set():
@@ -285,6 +293,8 @@ class CatalogWorker(QThread):
     def _classes(self, api, name, mvid):
         """The agent's ``classes`` (or ``fields``) answer for ``name``, from the
         cache if it has it."""
+        if self.kind == TYPES:
+            return api.type_index(name)
         if self.kind == FIELDS:
             classes, cached = catalog_cache.read_cached(
                 self.engine.id, name, mvid, lambda: api.fields(name), self.fresh,
