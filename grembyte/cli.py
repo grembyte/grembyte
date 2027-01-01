@@ -8,9 +8,8 @@ It starts the command, finds the game among the processes the command
 starts and installs the hooks, method hooks and scripts the window saved for
 that program (see ``grembyte.db.models.Process``). It needs no window: the
 game is set up once in Grembyte, then played through the launch option.
-Manual scripts with a hotkey run when it is pressed while the game has the
-focus (grembyte.core.hotkeys), repeating ones pause or resume; other manual
-scripts are left out.
+Manual scripts run through their own or a group's hotkey while the game has
+the focus (grembyte.core.hotkeys). Repeating ones can pause or resume.
 
 Finding the game
     Every process of the launch carries ``GREMBYTE_LAUNCHER=<pid>`` in its
@@ -458,7 +457,8 @@ class Launch:
     def _has_profile(self, process_id):
         return bool(self.hook_repository.list_hooks(process_id)
                     or self.hook_repository.list_method_hooks(process_id)
-                    or cli_scripts(self.script_repository.list_scripts(process_id)))
+                    or cli_scripts(self.script_repository.list_scripts(process_id),
+                                   self.script_repository.list_groups(process_id)))
 
     def _attach(self):
         pid, name, _path, process_id = self.target
@@ -474,10 +474,11 @@ class Launch:
         return self._attached.stop()
 
 
-def cli_scripts(rows):
-    """The saved scripts grembyte-cli runs: by time, or manual ones by their
-    hotkey; a manual one without needs the window to run it."""
-    return [row for row in rows if row.mode != "manual" or row.hotkey]
+def cli_scripts(rows, groups=()):
+    """Include manual scripts reachable only through a group's hotkey."""
+    members = {saved_id for group in groups if group.hotkey for saved_id, _ in group.steps}
+    return [row for row in rows if row.mode != "manual" or row.hotkey
+            or (members and row.id in members)]
 
 
 def _alive(pid):
@@ -597,8 +598,11 @@ class AttachedGame:
         self.hotkeyed = {}
         self.specs = {}
         self.hotkeys = None
-        # Script id -> label at the time the hotkey started the pending run
+        # Script id -> label and overlay choice when the hotkey started the run
         self.hotkey_runs = {}
+        self.groups = {}
+        self.group_runner = None
+        self.failed_scripts = set()
 
     def start(self):
         # pylint: disable=import-outside-toplevel
@@ -609,9 +613,10 @@ class AttachedGame:
             say("cli.attach_failed", name=self.name, message=messages.describe(error))
             return
         scripts = self.script_repository.list_scripts(self.process_id)
+        groups = self.script_repository.list_groups(self.process_id)
         counts = {"hooks": len(self.hook_repository.list_hooks(self.process_id)),
                   "method_hooks": len(self.hook_repository.list_method_hooks(self.process_id)),
-                  "scripts": len(cli_scripts(scripts))}
+                  "scripts": len(cli_scripts(scripts, groups))}
         say("cli.attaching", name=self.name, pid=self.pid, **counts)
         manual = len(scripts) - counts["scripts"]
         if manual:
@@ -639,6 +644,7 @@ class AttachedGame:
     def _start(self, kind):
         # pylint: disable=import-outside-toplevel
         from grembyte.core import messages, settings
+        from grembyte.core.script_groups import GroupRunner
         from grembyte.features.method_hooks import MethodHookWorker
         from grembyte.features.scripts import ScriptWorker, spec_from_saved as script_spec
         from grembyte.hooks.engine import create_hook_worker
@@ -660,7 +666,11 @@ class AttachedGame:
             build = method_spec_from_saved
         else:
             worker = ScriptWorker(self.pid, language=settings.language() or "en")
-            rows = cli_scripts(self.script_repository.list_scripts(self.process_id))
+            groups = self.script_repository.list_groups(self.process_id)
+            self.groups = {group.hotkey: group for group in groups if group.hotkey}
+            self.failed_scripts.clear()
+            self.group_runner = GroupRunner(worker, self._group_script, self._group_changed, say)
+            rows = cli_scripts(self.script_repository.list_scripts(self.process_id), groups)
             build = script_spec
         self._connect(kind, worker)
         self.workers[kind] = worker
@@ -688,7 +698,7 @@ class AttachedGame:
         # pylint: disable=import-outside-toplevel
         from grembyte.core.hotkeys import HotkeyListener
         from grembyte.platform.keyboard import open_reader
-        if not self.hotkeyed and self.hotkeys is None:
+        if not self.hotkeyed and not self.groups and self.hotkeys is None:
             return
         if self.hotkeys is None:
             try:
@@ -698,22 +708,45 @@ class AttachedGame:
                 say("cli.hotkeys_unavailable", message=error)
             self.hotkeys = HotkeyListener({self.pid}, reader)
             self.hotkeys.triggered.connect(self._on_hotkey)
-        self.hotkeys.set_hotkeys(sorted(set(self.hotkeyed.values())))
+        self.hotkeys.set_hotkeys(sorted(set(self.hotkeyed.values()) | set(self.groups)))
+
+    def _group_script(self, saved_id):
+        return next(((item_id, self.specs[item_id]) for item_id, saved in self.saved["scripts"].items()
+                     if saved.id == saved_id and item_id not in self.failed_scripts), None)
+
+    def _group_changed(self, item_id, enabled):
+        # pylint: disable=import-outside-toplevel
+        import dataclasses
+
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from grembyte.core import messages
+
+        self.specs[item_id] = dataclasses.replace(self.specs[item_id], enabled=enabled)
+        try:
+            self.script_repository.update_script(self.saved["scripts"][item_id].id, enabled=enabled)
+        except SQLAlchemyError as error:
+            return messages.text("scripts.db_failed", message=error)
+        return None
 
     def _on_hotkey(self, hotkey):
         worker = self.workers.get("scripts")
         if worker is None:
             return
+        if hotkey in self.groups:
+            if self.group_runner is not None:
+                self.group_runner.start(self.groups[hotkey])
+            return
         for item_id, wanted in self.hotkeyed.items():
-            if wanted != hotkey:
+            if wanted != hotkey or (self.group_runner and self.group_runner.pending_script(item_id)):
                 continue
-            spec = self.specs.get(item_id)
-            if spec is not None and spec.mode == "repeat":
+            spec = self.specs[item_id]
+            if spec.mode == "repeat":
                 self._toggle(worker, item_id, spec, hotkey)
                 continue
             label = self._label("scripts", item_id)
             say("cli.hotkey_pressed", hotkey=hotkey, label=label)
-            self.hotkey_runs[item_id] = label
+            self.hotkey_runs[item_id] = (label, spec.overlay_result, spec.overlay_duration_ms)
             worker.run_now(item_id)
 
     def _toggle(self, worker, item_id, spec, hotkey):
@@ -730,7 +763,7 @@ class AttachedGame:
         label = self._label("scripts", item_id)
         say("cli.hotkey_resumed" if spec.enabled else "cli.hotkey_paused", hotkey=hotkey,
             label=label)
-        hotkeys.report_toggle(label, spec.enabled)
+        hotkeys.report_toggle(label, spec.enabled, duration_ms=spec.overlay_duration_ms)
 
     def _label(self, kind, item_id):
         saved = self.saved[kind].get(item_id)
@@ -772,6 +805,9 @@ class AttachedGame:
     def _on_worker_failed(self, kind, message):
         # pylint: disable=import-outside-toplevel
         from grembyte.core import logs, messages
+        if kind == "scripts" and self.group_runner is not None:
+            self.group_runner.cancel()
+            self.group_runner = None
         if not _alive(self.pid):
             logs.log.info("grembyte-cli: %s ended with the game: %s", kind, message)
             return
@@ -798,27 +834,35 @@ class AttachedGame:
         if not saved.enabled:
             say("cli.script_paused", label=label)
         elif saved.mode == "manual":
-            say("cli.script_hotkey", label=label, hotkey=self.hotkeyed.get(item_id, ""))
+            keys = [key for key, group in self.groups.items()
+                    if any(step_id == saved.id for step_id, _ in group.steps)]
+            if item_id in self.hotkeyed:
+                keys.insert(0, self.hotkeyed[item_id])
+            say("cli.script_hotkey", label=label, hotkey=", ".join(keys))
         else:
             say(f"cli.script_{saved.mode}", label=label, seconds=f"{saved.seconds:g}")
 
     def _on_script_failed(self, item_id, message):
+        self.failed_scripts.add(item_id)
         say("cli.script_failed", label=self._label("scripts", item_id), message=message)
-        self._report_hotkey_run(item_id, error=message or True)
+        self._report_hotkey_run(item_id, {"error": message or True})
 
-    def _report_hotkey_run(self, item_id, result=None, error=None):
+    def _report_hotkey_run(self, item_id, run):
         # pylint: disable=import-outside-toplevel
         from grembyte.core import hotkeys
-        label = self.hotkey_runs.pop(item_id, None)
-        if label is not None:
-            hotkeys.report_run(label, result, error)
+        pending = self.hotkey_runs.pop(item_id, None)
+        if pending is not None:
+            label, overlay_result, duration_ms = pending
+            hotkeys.report_run(label, run, overlay_result=overlay_result, duration_ms=duration_ms)
 
     def _on_script_ran(self, item_id, result):
-        self._report_hotkey_run(item_id, result.get("result"), result.get("error"))
+        grouped = result.get("groupRequest") is not None
+        if not grouped:
+            self._report_hotkey_run(item_id, result)
         if result.get("error"):
             say("cli.script_failed", label=self._label("scripts", item_id),
                 message=result["error"])
-        elif item_id in self.hotkeyed and result.get("result"):
+        elif (grouped or item_id in self.hotkeyed) and result.get("result"):
             say("cli.script_result", label=self._label("scripts", item_id),
                 result=result["result"])
 
@@ -860,6 +904,9 @@ class AttachedGame:
         workers = list(self.workers.values())
         self.workers = {}
         self.retry_at = {}
+        if self.group_runner is not None:
+            self.group_runner.cancel()
+            self.group_runner = None
         if self.hotkeys is not None:
             self.hotkeys.close()
             self.hotkeys = None

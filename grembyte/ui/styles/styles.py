@@ -417,19 +417,28 @@ STYLE = """
     }
 
     /* ------------------------------------------------------------------
-       Check boxes, also those of list and table items. Without these rules
+       Radio buttons and check boxes, including list and table items. Without these rules
        Fusion draws them from the desktop's palette, not the theme's: near
        invisible on the light themes. The images are files of the theme's
        colours (see _indicator_images).
        ------------------------------------------------------------------ */
-    QCheckBox::indicator, QAbstractItemView::indicator {
+    QCheckBox::indicator, QAbstractItemView::indicator, QRadioButton::indicator {
         width: 12px;
         height: 12px;
         border: 1px solid #8b949e;
         border-radius: 3px;
         background-color: #0d1117;
     }
-    QCheckBox::indicator:hover, QAbstractItemView::indicator:hover {
+    QRadioButton::indicator {
+        border-radius: 7px;
+    }
+    QRadioButton::indicator:checked {
+        width: 6px;
+        height: 6px;
+        border-width: 4px;
+    }
+    QCheckBox::indicator:hover, QAbstractItemView::indicator:hover,
+    QRadioButton::indicator:hover, QRadioButton::indicator:checked {
         border-color: #58a6ff;
     }
     QCheckBox::indicator:checked, QAbstractItemView::indicator:checked {
@@ -442,7 +451,8 @@ STYLE = """
         background-color: #58a6ff;
         image: url(__PARTIAL_IMAGE__);
     }
-    QCheckBox::indicator:disabled, QAbstractItemView::indicator:disabled {
+    QCheckBox::indicator:disabled, QAbstractItemView::indicator:disabled,
+    QRadioButton::indicator:disabled {
         border-color: #484f58;
     }
     QCheckBox::indicator:checked:disabled, QAbstractItemView::indicator:checked:disabled {

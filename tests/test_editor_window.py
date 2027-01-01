@@ -63,6 +63,7 @@ def _panel(monkeypatch, stored):
     row_ids = itertools.count(7)
     repository = SimpleNamespace(
         list_scripts=lambda _process_id: [],
+        list_groups=lambda _process_id: [],
         add_script=lambda process_id, **fields: (
             stored.append(("add", process_id, fields)) or next(row_ids)),
         update_script=lambda row_id, **fields: stored.append(("update", row_id, fields)))
@@ -99,6 +100,42 @@ def test_the_script_editor_is_not_modal_and_one_at_a_time(qt_app, monkeypatch):
         panel.deleteLater()
 
 
+def test_overlay_choice_alone_is_an_edit_and_survives_reopening(qt_app, monkeypatch):
+    # pylint: disable=unused-argument,protected-access
+    stored = []
+    panel = _panel(monkeypatch, stored)
+    try:
+        script_id = panel.add_script(ScriptSpec('return "7/10";'))
+        assert stored[-1][2]["overlay_result"] is False
+        assert stored[-1][2]["overlay_duration_ms"] == 1800
+        editor = panel._open_editor(script_id)
+        assert [editor.tabs.tabText(i) for i in range(editor.tabs.count())] == [
+            "Code", "Parameters", "Overlay"]
+        editor.tabs.setCurrentIndex(2)
+        assert editor.overlay_status.isChecked() and not editor.is_dirty()
+        assert editor.overlay_duration.value() == 1.8
+        editor.overlay_result.click()
+        assert not editor.overlay_status.isChecked() and editor.is_dirty()
+        editor._accept()
+        assert stored[-1][2]["overlay_result"] is True
+        editor = panel._open_editor(script_id)
+        assert editor.overlay_result.isChecked() and not editor.is_dirty()
+        editor.overlay_duration.setValue(4.7)
+        assert editor.is_dirty()
+        editor._accept()
+        assert stored[-1][2]["overlay_duration_ms"] == 4700
+        editor = panel._open_editor(script_id)
+        assert editor.overlay_duration.value() == 4.7
+        editor.overlay_status.click()
+        assert not editor.overlay_result.isChecked()
+        editor._accept()
+        assert stored[-1][2]["overlay_result"] is False
+        assert stored[-1][2]["overlay_duration_ms"] == 4700
+    finally:
+        panel.shutdown()
+        panel.deleteLater()
+
+
 def test_a_script_edited_while_the_game_exits_is_kept(qt_app, monkeypatch):
     # pylint: disable=unused-argument,protected-access
     stored = []
@@ -106,19 +143,26 @@ def test_a_script_edited_while_the_game_exits_is_kept(qt_app, monkeypatch):
     try:
         script_id = panel.add_script(ScriptSpec("return 1;", label="One"))
         editor = panel._open_editor(script_id)
+        editor.overlay_result.click()
         panel.set_process(None)  # the game exited
         editor.code_edit.setPlainText("return 5;")
         editor._accept()
         assert stored[-1][0:2] == ("update", 7) and stored[-1][2]["source"] == "return 5;"
+        assert stored[-1][2]["overlay_result"] is True
         assert "next time" in panel.status_label.text()
 
         # A new script without a game: kept for the program it was written for
         panel.set_process(4242, process_id=1)
         editor = panel._open_editor(None)
+        editor.overlay_result.click()
+        assert editor.overlay_duration.value() == 1.8
+        editor.overlay_duration.setValue(6.5)
         panel.set_process(None)
         editor.code_edit.setPlainText("return 6;")
         editor._accept()
         assert stored[-1][0:2] == ("add", 1)
+        assert stored[-1][2]["overlay_result"] is True
+        assert stored[-1][2]["overlay_duration_ms"] == 6500
     finally:
         panel.shutdown()
         panel.deleteLater()

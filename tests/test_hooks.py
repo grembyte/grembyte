@@ -1074,6 +1074,78 @@ def test_hook_dialog_reports_deleted_template(qt_app, translations):
     assert not dialog.template_notice.isVisibleTo(dialog)
 
 
+def test_status_switch_changes_only_its_hook_and_preserves_selection(qt_app, translations):
+    # pylint: disable=import-outside-toplevel,protected-access
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from grembyte.features.method_hooks import MethodHookSpec
+    from grembyte.ui.widgets.hooks import HookPanel
+    from grembyte.ui.widgets.status_switch import StatusSwitch
+    from grembyte.ui.widgets.table import cell_text
+
+    calls = []
+
+    def worker(kind, hook_id):
+        return SimpleNamespace(isRunning=lambda: True, add_hook=lambda _spec: hook_id,
+                               set_enabled=lambda key, enabled: calls.append((kind, key, enabled)))
+
+    panel = HookPanel(translations)
+    panel._worker = worker("value", 11)
+    panel._method_worker = worker("method", 23)
+    try:
+        value = panel.add_hook(HookSpec(100, "int32", MultiplyTransform(2),
+                                        write_pc=200, label="Gold"), "write")
+        method = panel.add_method_hook(MethodHookSpec(
+            {"method": "Player:Heal (int)", "token": 7}, MultiplyTransform(2),
+            enabled=False, label="Heal"))
+        assert panel.table.cellWidget(0, 4) is None
+        panel._on_installed(panel._worker, value, {})
+        panel._on_method_installed(panel._method_worker, method, {})
+        panel.show()
+        qt_app.processEvents()
+        panel.table.selectAll()
+        gold, heal = (panel.table.cellWidget(row, 4) for row in (0, 1))
+        assert isinstance(gold, StatusSwitch) and isinstance(heal, StatusSwitch)
+        assert gold.isChecked() and not heal.isChecked()
+        assert "Gold" in gold.accessibleName() and "Heal" in heal.accessibleName()
+        assert gold.toolTip() == translations["hooks.switch_disable"]
+        QTest.mouseClick(gold, Qt.MouseButton.LeftButton)
+        assert not gold.isChecked() and not heal.isChecked()
+        assert panel.btn_toggle.text() == translations["hooks.resume"]
+        assert gold.toolTip() == translations["hooks.switch_enable"]
+        assert cell_text(panel.table, 0, 4) == translations["hooks.status_paused"]
+        QTest.keyClick(heal, Qt.Key.Key_Space)
+        assert not gold.isChecked() and heal.isChecked()
+        assert panel._selected_hook_ids() == [value, method]
+        assert calls == [("value", value, False), ("method", method, True)]
+
+        # The toolbar still acts on the whole selection and refreshes the same switches.
+        panel.btn_toggle.click()
+        assert not gold.isChecked() and not heal.isChecked()
+        panel.btn_toggle.click()
+        assert gold.isChecked() and heal.isChecked()
+        assert calls[2:] == [("method", method, False), ("value", value, True),
+                             ("method", method, True)]
+
+        panel._set_status(value, "training", "Waiting")
+        assert panel.table.cellWidget(0, 4) is None
+        assert panel.table.item(0, 4).toolTip() == "Waiting"
+        panel._set_status(value, "active", "Restored")
+        assert "Restored" in panel.table.cellWidget(0, 4).toolTip()
+        panel._drop_row(value)
+        panel.table.cellWidget(0, 4).click()
+        assert calls[-1] == ("method", method, False)
+        panel._on_method_ended(panel._method_worker, method)
+        assert panel.table.cellWidget(0, 4) is None
+        assert cell_text(panel.table, 0, 4) == translations["hooks.status_disconnected"]
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
 @requires_target
 def test_hook_panel_installs_and_removes_hooks(tmp_path, qt_app, translations):
     # pylint: disable=import-outside-toplevel
@@ -1254,7 +1326,7 @@ def test_saved_hooks_survive_a_restart(tmp_path, qt_app, translations):
         assert target.send("add", 1) == (131, 1000)
 
         panel.table.selectRow(0)
-        panel._toggle_selected()
+        panel.table.cellWidget(0, 4).click()
         assert not repository.list_hooks(process_id)[0].enabled
         panel._remove_selected()
         assert repository.list_hooks(process_id) == []

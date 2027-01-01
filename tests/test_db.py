@@ -283,7 +283,7 @@ def test_init_db_packs_the_pointer_scans_of_older_versions(tmp_path):
     assert unpack_chains(packed) == chains
 
 
-def test_init_db_adds_new_nullable_columns(tmp_path):
+def test_init_db_adds_new_columns_with_defaults(tmp_path):
     # pylint: disable=import-outside-toplevel
     import sqlite3
 
@@ -293,6 +293,9 @@ def test_init_db_adds_new_nullable_columns(tmp_path):
     connection = sqlite3.connect(path)
     connection.execute("CREATE TABLE processes (id INTEGER PRIMARY KEY, name VARCHAR NOT NULL)")
     connection.execute("INSERT INTO processes (name) VALUES ('game')")
+    connection.execute("CREATE TABLE game_scripts (id INTEGER PRIMARY KEY, "
+                       "process_id INTEGER NOT NULL, source TEXT NOT NULL)")
+    connection.execute("INSERT INTO game_scripts (process_id, source) VALUES (1, 'return 1;')")
     connection.commit()
     connection.close()
 
@@ -306,6 +309,9 @@ def test_init_db_adds_new_nullable_columns(tmp_path):
     assert "pointer" in columns
     assert "created_at" in process_columns
     assert connection.execute("SELECT name FROM processes").fetchall() == [("game",)]
+    assert connection.execute(
+        "SELECT source, overlay_result, overlay_duration_ms FROM game_scripts"
+    ).fetchall() == [("return 1;", 0, 1800)]
     connection.close()
     engine.dispose()
 
@@ -627,6 +633,13 @@ def test_scripts_are_saved_changed_and_deleted_per_process(tmp_path):
                                     "seconds": 30, "enabled": False, "args": {}, "options": {},
                                     "lookups": []}
         assert saved.params is None and saved.last_args is None
+        assert spec_from_saved(saved).overlay_result is False
+        assert spec_from_saved(saved).overlay_duration_ms == 1800
+        scripts.update_script(heal, overlay_result=True, overlay_duration_ms=3900)
+        assert spec_from_saved(scripts.list_scripts(game)[0]).overlay_result is True
+        scripts.update_script(heal, overlay_result=False)
+        assert spec_from_saved(scripts.list_scripts(game)[0]).overlay_result is False
+        assert spec_from_saved(scripts.list_scripts(game)[0]).overlay_duration_ms == 3900
 
         # Parameters and the values of the last run are kept as JSON; empty
         # parameters remove them.

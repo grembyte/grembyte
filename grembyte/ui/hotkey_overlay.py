@@ -1,7 +1,8 @@
 """A click-through hotkey overlay for X11 and XWayland.
 
-Run by grembyte.platform.kde. Each line on stdin carries the translated text
-and its position. Reuse the window and restart the timer on subsequent presses.
+Run by grembyte.platform.kde. Each line on stdin carries the translated text,
+position and duration, or null to dismiss the overlay. Reuse the window and
+restart the timer on subsequent presses.
 """
 
 import json
@@ -14,11 +15,11 @@ from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-modul
     QApplication, QHBoxLayout, QLabel, QWidget,
 )
 
+from grembyte.core.settings import DEFAULT_OVERLAY_MS
 from grembyte.ui.styles.themes import ThemeManager
 
 
 MARGIN = 24
-DURATION_MS = 1800
 
 
 def overlay_origin(area, size, position):
@@ -49,10 +50,11 @@ class HotkeyOverlay(QWidget):
         layout.addWidget(self.label)
         self._themes = ThemeManager()
         self._timeout = QTimer(self)
+        self._timeout.setTimerType(Qt.TimerType.PreciseTimer)
         self._timeout.setSingleShot(True)
         self._timeout.timeout.connect(self.hide)
 
-    def display(self, text, position):
+    def display(self, text, position, duration_ms=DEFAULT_OVERLAY_MS):
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         area = screen.availableGeometry()
         colors = self._themes.load_theme()["colors"]
@@ -60,12 +62,16 @@ class HotkeyOverlay(QWidget):
             f"background: {colors['surface']}; color: {colors['text']};"
             f"border: 1px solid {colors['border']}; border-radius: 10px;"
             "font-size: 16px; font-weight: 600; padding: 11px 18px;")
-        self.label.setText(text)
+        self.label.ensurePolished()
+        margins = self.label.contentsMargins()
+        available = area.width() - 2 * MARGIN - margins.left() - margins.right()
+        self.label.setText(self.label.fontMetrics().elidedText(
+            text, Qt.TextElideMode.ElideRight, max(0, available)))
         self.setFixedSize(self.label.sizeHint())
         self.move(overlay_origin(area, self.size(), position))
         self.show()
         self.raise_()
-        self._timeout.start(DURATION_MS)
+        self._timeout.start(duration_ms)
 
 
 def main():
@@ -88,8 +94,11 @@ def main():
         while b"\n" in buffer:
             line, _, rest = buffer.partition(b"\n")
             buffer[:] = rest
-            text, position = json.loads(line)
-            overlay.display(text, position)
+            message = json.loads(line)
+            if message is None:
+                overlay.hide()
+                continue
+            overlay.display(*message)
             sys.stdout.buffer.write(b"\n")
             sys.stdout.buffer.flush()
 

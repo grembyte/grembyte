@@ -2429,14 +2429,16 @@ def test_method_hooks_in_the_panel_are_saved_and_restored(tmp_path, qt_app, tran
         assert [(hook.label, hook.managed["method"], hook.transform_params) for hook in saved] == [
             ("Schaden", _ROLL_DAMAGE["method"], {"factor": 3})]
 
-        # Paused it does nothing, and stays paused after a restart.
+        # The method hook's switch also updates its saved state.
         panel.table.selectRow(0)
-        panel._toggle_selected()
+        panel.table.cellWidget(0, 4).click()
         _wait_for(qt_app, lambda: status(panel) == "Pausiert")
+        assert not repository.list_method_hooks(process_id)[0].enabled
         time.sleep(0.2)
         assert target.send("roll", 5) == (15, 42)
         panel._toggle_selected()
         _wait_for(qt_app, lambda: status(panel) == "Aktiv")
+        assert panel.table.cellWidget(0, 4).isChecked()
     finally:
         panel.shutdown(timeout_ms=None)
         target.close()

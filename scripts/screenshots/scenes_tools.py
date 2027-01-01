@@ -76,6 +76,7 @@ class _ScriptWorkerStub(QObject):
 
     options_listed = Signal(object, object)
     options_failed = Signal(object, str)
+    group_step_finished = Signal(int, object)
 
     def __init__(self):
         super().__init__()
@@ -156,6 +157,7 @@ def _item_spec():
 def scripts_tab(studio):
     """Three Avowed scripts, some runs in the log, the manual heal selected."""
     # pylint: disable=import-outside-toplevel,protected-access
+    from grembyte.core.script_groups import GroupRunner
     from grembyte.features.scripts import ScriptSpec
 
     window = studio.show_attached(_AVOWED, pid=_AVOWED_PID, details="64-bit, Unreal Engine")
@@ -163,9 +165,12 @@ def scripts_tab(studio):
     panel.set_process(_AVOWED_PID)
     worker = _ScriptWorkerStub()
     panel._worker = worker
-    heal = panel.add_script(ScriptSpec(_HEAL_SOURCE, "manual", 0.0, True, "Restore health"))
-    damage = panel.add_script(ScriptSpec(_DAMAGE_SOURCE, "repeat", 10.0, True, "Double damage"))
-    item = panel.add_script(_item_spec())
+    panel._group_runner = GroupRunner(worker, panel._group_script, panel._group_changed,
+                                      panel._group_log)
+    heal = panel.add_script(ScriptSpec(_HEAL_SOURCE, label="Restore health"), saved_id=1)
+    damage = panel.add_script(ScriptSpec(_DAMAGE_SOURCE, "repeat", 10.0, False, "Double damage"),
+                              saved_id=2)
+    item = panel.add_script(_item_spec(), saved_id=3)
     for script_id in (heal, damage, item):
         panel._on_added(worker, script_id)
 
@@ -192,6 +197,21 @@ def scripts_tab(studio):
     return window
 
 
+@scene("script-group", size=(600, 435), description="Steps of a script group")
+def script_group(studio):
+    """Run a manual script and resume a repeating one with a single hotkey."""
+    # pylint: disable=import-outside-toplevel
+    from grembyte.core.script_groups import ScriptGroup
+    from grembyte.features.scripts import ScriptSpec
+    from grembyte.ui.widgets.script_groups import GroupEditor
+
+    scripts = {1: ScriptSpec(_HEAL_SOURCE, label="Restore health"),
+               2: ScriptSpec(_DAMAGE_SOURCE, "repeat", 10.0, False, "Double damage"),
+               3: _item_spec()}
+    group = ScriptGroup("After loading", ((1, "run"), (2, "enable")), "Ctrl+F1")
+    return studio.keep(GroupEditor(studio.translations, scripts, [], group))
+
+
 _EDER_SOURCE = """\
 // Pillars of Eternity: Eder back to full health and stamina
 const health = ctx.find("Health", "Companion_Eder(Clone)_0");
@@ -200,6 +220,21 @@ health.CurrentStamina = health.MaxStamina;
 ctx.log(`Eder: ${health.CurrentHealth} health`);
 return health;
 """
+
+
+@scene("script-editor-overlay", size=(650, 505),
+       description="The script editor's Overlay tab with Show script result selected")
+def script_editor_overlay(studio):
+    """A manual script reports a counter when the player presses F9."""
+    # pylint: disable=import-outside-toplevel
+    from grembyte.features.scripts import ScriptSpec
+    from grembyte.ui.widgets.scripts import ScriptDialog
+
+    spec = ScriptSpec('return "7/10 shocks";', label="Progress", hotkey="F9",
+                      overlay_result=True)
+    editor = studio.keep(ScriptDialog(studio.translations, spec=spec))
+    editor.tabs.setCurrentIndex(2)
+    return editor
 
 
 @scene("script-editor-tab", size=(1600, 860),
@@ -846,7 +881,7 @@ class _ExportRepository:  # pylint: disable=too-few-public-methods
         return self.games
 
 
-@scene("game-export", size=(940, 400), description="Export of a game's saved entries")
+@scene("game-export", size=(1060, 400), description="Export of a game's saved entries")
 def game_export(studio):
     """Three games with saved entries; the test game selected."""
     # pylint: disable=import-outside-toplevel
@@ -858,7 +893,7 @@ def game_export(studio):
     games = [
         ExportableGame(_AVOWED, [proton], {
             "addresses": 2, "hooks": 0, "method_hooks": 3, "favorites": 7, "scripts": 3,
-            "notes": 1, "pointer_scans": 0}),
+            "script_groups": 1, "notes": 1, "pointer_scans": 0}),
         ExportableGame(DEMO_NAME, [f"/opt/games/dummy/{DEMO_NAME}"], {
             "addresses": 4, "hooks": 1, "method_hooks": 0, "favorites": 2, "scripts": 0,
             "notes": 1, "pointer_scans": 1}),

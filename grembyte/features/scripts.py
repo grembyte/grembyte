@@ -122,6 +122,8 @@ MODES = ("once", "repeat", "manual")
 HOTKEY_MODES = ("manual", "repeat")
 # A repeating script runs at most this often
 MIN_REPEAT_SECONDS = 0.1
+MIN_OVERLAY_MS = 100
+MAX_OVERLAY_MS = 60_000
 # What a parameter's value is
 PARAM_KINDS = ("text", "number", "bool", "choice")
 _PARAM_NAME = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
@@ -266,7 +268,8 @@ class ScriptSpec:
 
     ``hotkey`` runs a manual script with its parameters' defaults, or pauses
     and resumes a repeating one (``Ctrl+Shift+G``, see grembyte.core.hotkeys;
-    "" for none; a script that runs once has none).
+    "" for none; a script that runs once has none). With ``overlay_result``
+    the hotkey overlay shows a manual script's returned string when available.
 
     ``lookups`` are the classes and objects an Unreal script looked up in
     earlier runs (``("class", name)``, ``("object", class, name or None)``,
@@ -284,6 +287,8 @@ class ScriptSpec:
     params: tuple = field(default_factory=tuple)
     hotkey: str = ""
     lookups: tuple = field(default_factory=tuple)
+    overlay_result: bool = False
+    overlay_duration_ms: int = settings.DEFAULT_OVERLAY_MS
 
     def __post_init__(self):
         if self.mode not in MODES:
@@ -293,6 +298,10 @@ class ScriptSpec:
         if self.mode == "repeat" and self.seconds < MIN_REPEAT_SECONDS:
             raise messages.LocalizedValueError("error.scripts.repeat_minimum",
                                               seconds=MIN_REPEAT_SECONDS)
+        # A bad duration from an import must not prevent the script from running.
+        if (not isinstance(self.overlay_duration_ms, int)
+                or not MIN_OVERLAY_MS <= self.overlay_duration_ms <= MAX_OVERLAY_MS):
+            self.overlay_duration_ms = settings.DEFAULT_OVERLAY_MS
         self.params = tuple(self.params)
         self.lookups = tuple(tuple(lookup) for lookup in self.lookups)
         self.hotkey = (hotkeys.normalized(self.hotkey) if self.mode in HOTKEY_MODES else "")
@@ -324,7 +333,8 @@ def spec_from_saved(saved):
     KeyError or TypeError for one that is broken."""
     return ScriptSpec(saved.source, saved.mode, saved.seconds, saved.enabled, saved.label,
                       params_from_json(saved.params), saved.hotkey or "",
-                      lookups_from_json(saved.lookups))
+                      lookups_from_json(saved.lookups), overlay_result=saved.overlay_result,
+                      overlay_duration_ms=saved.overlay_duration_ms)
 
 
 def _browse_options(filter_text, internal):
@@ -353,8 +363,10 @@ class ScriptWorker(QThread):
     script_removed = Signal(int)
     # script id, error text (compiling it, or a command failed)
     script_failed = Signal(int, str)
-    # script id, {time, runs, result, target?, logs, error}
+    # script id, {time, runs, result, resultIsString?, target?, logs, error}
     script_ran = Signal(int, object)
+    # Request id and error or None. Scheduled runs never complete a group step.
+    group_step_finished = Signal(int, object)
     # script id, all its lookups (lists) after a run added some (see ScriptSpec.lookups)
     lookups_learned = Signal(int, object)
     # As MethodMonitorWorker's, for the object inspector (see grembyte.ui.widgets.inspection)
@@ -437,6 +449,12 @@ class ScriptWorker(QThread):
     def run_now(self, script_id, args=None):
         """Run a script now; ``args`` are its ``ctx.args`` (else the defaults)."""
         self._commands.put(("run", script_id, args))
+
+    def group_step(self, script_id, update=None):
+        """Run with defaults or update the schedule. Return the group step request id."""
+        request = next(self._requests)
+        self._commands.put(("group", script_id, (request, update)))
+        return request
 
     def script_options(self, script_id, name):
         """The options of the choice parameter ``name``, from its code on the
@@ -693,6 +711,13 @@ class ScriptWorker(QThread):
                     self.script_removed.emit(script_id)
             elif action == "run":
                 api.run_script_now(script_id, argument)
+            elif action == "group":
+                request, update = argument
+                if update is not None:
+                    api.update_script(script_id, update.to_agent(script_id))
+                    self.group_step_finished.emit(request, None)
+                elif not api.run_script_now(script_id, None, request):
+                    self.group_step_finished.emit(request, messages.text("scripts.group_busy"))
             elif action == "timings":
                 api.set_script_timings(argument)
             elif action == "static_names":
@@ -709,7 +734,10 @@ class ScriptWorker(QThread):
                 self._answer(api, action, script_id, argument)
                 return
         except frida.RPCException as error:
-            self.script_failed.emit(script_id, messages.describe(error))
+            if action == "group":
+                self.group_step_finished.emit(argument[0], messages.describe(error))
+            else:
+                self.script_failed.emit(script_id, messages.describe(error))
 
     def _on_settings_changed(self, changed):
         if "script_timings" in changed:
@@ -763,6 +791,8 @@ class ScriptWorker(QThread):
             self.script_ran.emit(payload.get("scriptId", 0), payload)
             if isinstance(payload.get("lookups"), list):
                 self.lookups_learned.emit(payload.get("scriptId", 0), payload["lookups"])
+            if payload.get("groupRequest") is not None:
+                self.group_step_finished.emit(payload["groupRequest"], payload.get("error"))
         elif kind == "unreal-offsets":
             _store_offsets(payload)
 

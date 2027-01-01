@@ -9,6 +9,7 @@ window of the game has the focus. The game gets the keys as well: Grembyte
 only reads them.
 """
 
+import json
 import string
 from dataclasses import dataclass
 
@@ -29,29 +30,45 @@ _KEYS = {key.lower(): key for key in KEYS}
 POLL_MS = 30
 # Leave room for the status on the overlay's single line.
 MAX_LABEL = 32
+MAX_RESULT = 120
 
 
-def report_run(label, result=None, error=None):
+def report_run(label, run, *, overlay_result=False, duration_ms=settings.DEFAULT_OVERLAY_MS):
     """Give feedback once a manual script started by its hotkey has run."""
-    outcome = sounds.feedback(result, error)
-    _report(label, outcome, "failed" if outcome == sounds.ERROR else outcome)
+    result = run.get("result")
+    outcome = sounds.feedback(result, run.get("error"))
+    status = "failed" if outcome == sounds.ERROR else outcome
+    text = messages.text(f"scripts.status_{status}")
+    if overlay_result and outcome != sounds.ERROR and run.get("resultIsString"):
+        # The log keeps JSON quotes and escapes. The overlay needs one line of plain text.
+        text = _single_line(json.loads(result), MAX_RESULT) or text
+    _feedback(label, outcome, text, duration_ms)
 
 
-def report_toggle(label, enabled):
+def report_toggle(label, enabled, *, duration_ms=settings.DEFAULT_OVERLAY_MS):
     """Give feedback when a hotkey resumed or paused a repeating script."""
-    _report(label, sounds.ON if enabled else sounds.OFF, "resumed" if enabled else "paused")
+    status = messages.text("scripts.status_resumed" if enabled else "scripts.status_paused")
+    _feedback(label, sounds.ON if enabled else sounds.OFF, status, duration_ms)
 
 
-def _report(label, sound, status):
+def report_group(label, count, total):
+    """One sound and overlay after the whole group, including an early stop."""
+    _feedback(label, sounds.SUCCESS if count == total else sounds.ERROR,
+              messages.text("scripts.group_count", count=count, total=total))
+
+
+def _single_line(text, limit):
+    text = " ".join(text.replace("\0", " ").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _feedback(label, sound, status, duration_ms=settings.DEFAULT_OVERLAY_MS):
     if settings.get("hotkey_sounds"):
         sounds.play(sound)
     if settings.get("hotkey_overlay"):
-        label = " ".join(label.split())
-        if len(label) > MAX_LABEL:
-            label = label[:MAX_LABEL - 1].rstrip() + "…"
-        text = messages.text("scripts.hotkey_overlay", label=label,
-                             status=messages.text(f"scripts.status_{status}"))
-        kde.show_osd(text, settings.get("hotkey_overlay_position"))
+        text = messages.text("scripts.hotkey_overlay", label=_single_line(label, MAX_LABEL),
+                             status=status)
+        kde.show_osd(text, settings.get("hotkey_overlay_position"), duration_ms)
 
 
 @dataclass(frozen=True)

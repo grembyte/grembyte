@@ -2,7 +2,7 @@
 
 A game is all processes of one name: the same game is saved once per path,
 e.g. under two Proton versions. The export holds per process its address
-list, hooks, method hooks, favorites, scripts and notes, and the templates
+list, hooks, method hooks, favorites, scripts, script groups and notes, and the templates
 its hooks were created from. Exports without scripts or notes (made before
 they were exported) are read as having none. The candidate chains of pointer scans are only exported when
 asked for: they can be large.
@@ -28,8 +28,10 @@ from pathlib import PurePath
 
 from sqlalchemy import DateTime, delete, func, select
 
+from grembyte.core import hotkeys
 from grembyte.core.achievement_roadmap import ROADMAP_TITLE, merged_roadmap
 from grembyte.core.messages import LocalizedError
+from grembyte.core.script_groups import ScriptGroup
 from grembyte.db.engine import SESSION_LOCAL
 from grembyte.db.models import (
     Address,
@@ -42,8 +44,10 @@ from grembyte.db.models import (
     MethodHook,
     PointerScan,
     Process,
+    ScriptGroupRecord,
 )
 from grembyte.db.repository.notes import BLANK, merged_text
+from grembyte.db.repository.scripts import store_group
 
 EXPORT_FORMAT = "grembyte-export"
 # What exports said before the project was renamed from Hermes Hook; still read.
@@ -60,11 +64,12 @@ _COUNTED = (
     ("method_hooks", MethodHook),
     ("favorites", FavoriteRecord),
     ("scripts", GameScript),
+    ("script_groups", ScriptGroupRecord),
     ("notes", GameNote),
 )
 # Kinds of entries ``delete_entries`` can delete
 DELETABLE = ("addresses", "pointer_scans", "hooks", "method_hooks", "favorites", "scripts",
-             "notes")
+             "script_groups", "notes")
 
 
 @dataclass
@@ -246,6 +251,11 @@ class GameExportRepository:
             "method_hooks": rows(MethodHook),
             "favorites": rows(FavoriteRecord),
             "scripts": rows(GameScript),
+            "script_groups": [
+                {**_row(group), "steps": [_row(step, skip=("group_id", "position"))
+                                          for step in group.steps]}
+                for group in session.scalars(select(ScriptGroupRecord).where(
+                    ScriptGroupRecord.process_id == process.id).order_by(ScriptGroupRecord.id))],
             "notes": [note for note in rows(GameNote) if (note["body"] or "").strip(BLANK)],
         }
 
@@ -259,6 +269,8 @@ class GameExportRepository:
         kinds = set(DELETABLE) if remove_process else set(kinds)
         if "addresses" in kinds:
             kinds.add("pointer_scans")
+        if "scripts" in kinds:
+            kinds.add("script_groups")
         deleted = {}
         with self._sessions() as session:
             addresses = select(Address.id).where(Address.process_id == process_id)
@@ -431,10 +443,13 @@ def import_into(session_factory, export, process_id, replace=False):
                           {key: 0 for key, *_rest in _IMPORTED})
     result.added["pointer_scans"] = 0
     result.added["notes"] = result.skipped["notes"] = 0
+    result.added["script_groups"] = result.skipped["script_groups"] = 0
     with session_factory() as session:
         if session.get(Process, process_id) is None:
             raise ValueError(f"no saved process with id {process_id}")
         if replace:
+            session.execute(delete(ScriptGroupRecord).where(
+                ScriptGroupRecord.process_id == process_id))
             addresses = select(Address.id).where(Address.process_id == process_id)
             session.execute(delete(PointerScan).where(PointerScan.address_id.in_(addresses)))
             for _key, model, _identify in _IMPORTED:
@@ -444,6 +459,8 @@ def import_into(session_factory, export, process_id, replace=False):
             known[key] = {identify(_row(record)) for record in session.scalars(
                 select(model).where(model.process_id == process_id))}
         templates = _Templates(session, export.get("templates") or [])
+        group_keys = set(session.scalars(select(ScriptGroupRecord.hotkey).where(
+            ScriptGroupRecord.process_id == process_id, ScriptGroupRecord.hotkey.is_not(None))))
 
         for process in export["processes"]:
             for key, model, identify in _IMPORTED:
@@ -454,6 +471,8 @@ def import_into(session_factory, export, process_id, replace=False):
                         continue
                     known[key].add(identity)
                     values = {"process_id": process_id}
+                    if model is GameScript and row.get("hotkey") in group_keys:
+                        values["hotkey"] = None
                     if "template_id" in row:
                         values["template_id"] = templates.local_id(row["template_id"])
                     record = _record(model, row, **values)
@@ -470,11 +489,51 @@ def import_into(session_factory, export, process_id, replace=False):
                         stored.address_id = record.id
                         session.add(stored)
                         result.added["pointer_scans"] += 1
+        _import_groups(session, process_id, export["processes"], result)
         for process in export["processes"]:
             _merge_notes(session, process_id, process.get("notes") or [], result)
         result.templates = templates.added
         session.commit()
     return result
+
+
+def _import_groups(session, process_id, processes, result):
+    """Relink both imported and matched scripts. Never use a file id as a local id."""
+    if not any(process.get("script_groups") for process in processes):
+        return
+    local = {}
+    taken = set()
+    for script in session.scalars(select(GameScript).where(
+            GameScript.process_id == process_id).order_by(GameScript.id)):
+        local.setdefault(_script_key(_row(script)), script.id)
+        if script.hotkey:
+            taken.add(script.hotkey)
+    names = set()
+    for group in session.scalars(select(ScriptGroupRecord).where(
+            ScriptGroupRecord.process_id == process_id)):
+        names.add(group.name.casefold())
+        if group.hotkey:
+            taken.add(group.hotkey)
+    for process in processes:
+        ids = {row["id"]: local[_script_key(row)] for row in process.get("scripts") or []
+               if "id" in row}
+        for row in process.get("script_groups") or []:
+            try:
+                name = row["name"].strip()
+                if name.casefold() in names:
+                    result.skipped["script_groups"] += 1
+                    continue
+                steps = tuple((ids[step["script_id"]], step["action"]) for step in row["steps"])
+                key = hotkeys.normalized(row.get("hotkey"))
+                group = ScriptGroup(name, steps, "" if key in taken else key,
+                                    row.get("continue_on_error", True))
+                store_group(session, process_id, group)
+            except (KeyError, AttributeError, TypeError, ValueError):
+                result.skipped["script_groups"] += 1
+                continue
+            names.add(name.casefold())
+            taken.add(key)
+            result.added["script_groups"] += 1
 
 
 def _merge_notes(session, process_id, rows, result):

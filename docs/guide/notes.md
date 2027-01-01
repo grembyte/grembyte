@@ -83,7 +83,7 @@ Names of classes, methods and fields can be copied from the [catalog](../engines
 
 ## Export, import and deleting
 
-Both notes are part of a game's [export](data.md#export-and-import). To import a roadmap, choose **File → Import game data …**, open the JSON file, select the saved game and use **Mix**. **Replace** would also clear the game's addresses, pointer scans, hooks, method hooks, favorites and scripts.
+Both notes are part of a game's [export](data.md#export-and-import). To import a roadmap, choose **File → Import game data …**, open the JSON file, select the saved game and use **Mix**. **Replace** would also clear the game's addresses, pointer scans, hooks, method hooks, favorites, scripts and script groups.
 
 Grembyte merges notes with the same title in either mode.
 

@@ -32,10 +32,12 @@ Further options in the dialog:
 
 ## The Hooks tab
 
-Several hooks can be selected at once (Ctrl/Shift-click): **Pause**, **Debug** and **Remove** act on all of them, **Edit** on one. The columns:
+Click the switch in **Status** to pause or resume a single value or method hook. You can also focus the switch with ++tab++ and press ++space++. Grembyte remembers the setting for saved hooks.
+
+Select several hooks with Ctrl-click or Shift-click to use **Pause**, **Resume**, **Debug** or **Remove** on all of them. Clicking a switch changes only its own row and keeps the selection. **Edit** works on one hook at a time.
 
 - **Address**: the target – an address, the pointer chain it follows (`↳ …`), *dynamic · N callers* for a hook that changes only the writes of its learned callers, or *dynamic (all writes)* for one that changes every write of its code location. Method hooks show *C# method*.
-- **Status**: *Active*, *Paused*, *Training* (waiting for a write, see [after a restart](#after-a-restart)), *Failed* (could not be installed), *Script error* (its script threw), *Removed by game* (the game restored or replaced the code at the write site, see [limitations](#limitations)) or *Disconnected* (its session ended).
+- **Status** shows a switch for active and paused hooks. The knob is on the right when active and on the left when paused. Other states appear as text. *Training* means the hook is [waiting for a write](#after-a-restart). *Failed* means installation failed, and *Script error* means the hook script threw an error. *Removed by game* means the game restored or replaced the code at the write site (see [limitations](#limitations)). *Disconnected* means the session ended.
 - **Applied**: how often the hook ran. With **Hooks: measure their cost** in the [settings](settings.md), its tooltip adds calls per second, skipped writes and the time they cost.
 - **Last (old → game ⇒ new)**: the last call as old value → value written by the game ⇒ value stored.
 

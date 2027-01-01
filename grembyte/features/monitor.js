@@ -2854,7 +2854,7 @@ function prewarmScripts() {
   return failed === null;
 }
 
-function runScript(script, args = null) {
+function runScript(script, args = null, groupRequest = undefined) {
   // Run it on the game thread with ``args`` as ctx.args (else the
   // defaults); reports 'script-run'.
   if (script.running)
@@ -2888,8 +2888,9 @@ function runScript(script, args = null) {
     script.running = false;
     script.runs++;
     const lookups = learnLookups(script, learned);
-    send({ kind: 'script-run', scriptId: script.id, time: started, runs: script.runs,
+    send({ kind: 'script-run', scriptId: script.id, time: started, runs: script.runs, groupRequest,
            result: error === null ? result.text : '',
+           resultIsString: error === null ? result.isString : undefined,
            target: error === null ? result.target : undefined, logs,
            gameThread: nativeThreadNews(), lookups,
            error: error === null ? null
@@ -3112,9 +3113,12 @@ function inspectExpression(expression) {
 }
 
 function scriptResult(value) {
-  // What a script returned: { text, target? } (target: an object or struct
-  // the inspector can open). Read on the game thread, where Unity may be
-  // asked for an object's name.
+  // Only actual strings can supply overlay text. An object's string
+  // representation can look identical to a JSON-quoted string.
+  if (typeof value === 'string')
+    return { text: displayText(value), isString: true };
+  // Read inspector targets on the game thread, where Unity may be asked
+  // for an object's name.
   if (!(value instanceof ManagedObject))
     return { text: displayText(value) };
   if (!value.isStruct)
@@ -3204,7 +3208,7 @@ rpc.exports = {
     ? engine.reflectionBuild() : null),
   useStoredOffsets: offsets => engine.id === 'unreal' && engine.useStoredOffsets(offsets),
   inspectExpression,
-  runScriptNow: (id, args) => runScript(requireScript(id), args === undefined ? null : args),
+  runScriptNow: (id, args, groupRequest) => runScript(requireScript(id), args, groupRequest),
   scriptOptions,
   dispose() {
     clearInterval(flushTimer);
