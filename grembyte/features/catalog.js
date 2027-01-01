@@ -2,6 +2,13 @@ rpc.exports = {
   assemblies() {
     return engine.assemblies();
   },
+  typeAssemblies() {
+    // Unreal also has packages with types but no functions.
+    return engine.id === 'unreal' ? engine.typeAssemblies() : engine.assemblies();
+  },
+  typeIndex(assembly) {
+    return engine.typeIndex(assembly);
+  },
   classes(assembly) {
     return engine.classes(assembly);
   },

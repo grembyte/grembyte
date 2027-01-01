@@ -393,6 +393,8 @@ class ScriptWorker(QThread):
     # request id, the static fields of one class (see static_fields)
     statics_read = Signal(int, object)
     statics_failed = Signal(int, str)
+    type_read = Signal(int, object)
+    type_failed = Signal(int, str)
     # request id, the objects of one class (see browse_instances)
     instances_browsed = Signal(int, object)
     instances_failed = Signal(int, str)
@@ -552,6 +554,16 @@ class ScriptWorker(QThread):
         """
         request_id = next(self._requests)
         self._commands.put(("browse_classes", request_id, _browse_options(filter_text, internal)))
+        return request_id
+
+    def type_details(self, entry):
+        """Read a type's hierarchy, fields, static values and declared methods.
+
+        The entry comes from CatalogWorker's live type index. A None answer
+        means the game has unloaded the type in the meantime.
+        """
+        request_id = next(self._requests)
+        self._commands.put(("type_details", request_id, entry))
         return request_id
 
     def static_fields(self, class_name):
@@ -722,6 +734,7 @@ class ScriptWorker(QThread):
         "browse_classes": ("browse_classes", "classes_browsed", "browse_failed"),
         "browse_instances": ("browse_instances", "instances_browsed", "instances_failed"),
         "static_fields": ("static_fields", "statics_read", "statics_failed"),
+        "type_details": ("type_details", "type_read", "type_failed"),
         "resolve_references": ("resolve_references", "references_resolved",
                                "references_failed"),
         "locate_fields": ("locate_fields", "fields_located", "fields_failed"),

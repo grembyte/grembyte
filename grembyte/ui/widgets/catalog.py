@@ -376,6 +376,7 @@ class CatalogDialog(QDialog):
         self.game = game
         self.engine = resolve_engine(pid, engine) if game is None else engine
         self.kind = METHODS
+        self._requested_method = None
         self.models = {METHODS: CatalogModel(translations, self.engine, self),
                        FIELDS: FieldCatalogModel(translations, self.engine, self)}
         self._favorites = favorites
@@ -623,6 +624,7 @@ class CatalogDialog(QDialog):
     def set_kind(self, kind):
         """Show the methods (METHODS) or the fields (FIELDS); read them the
         first time, or anew if the assembly selection changed since."""
+        self._requested_method = None
         self.kind = kind
         self.kind_buttons[kind].setChecked(True)
         self._show_kind()
@@ -638,6 +640,30 @@ class CatalogDialog(QDialog):
         self._toggle_framework(self.framework_check.isChecked())
         self._show_details()
 
+    def show_method(self, method):
+        """Select the exact overload from the type explorer, even during loading."""
+        if self.kind != METHODS:
+            self.set_kind(METHODS)
+        if not self.selection() and self.engine.is_framework_assembly(method.assembly):
+            self.framework_check.setChecked(True)
+        self.search_input.setText(csharp_name(f"{method.class_name}:{method.name}", method.engine))
+        self._filter_timer.stop()
+        self._apply_filter()
+        self._requested_method = method
+        self._select_requested_method()
+
+    def _select_requested_method(self):
+        method = self._requested_method
+        if method is None or self.kind != METHODS:
+            return
+        if method.assembly not in self._loaded and self._worker is not None:
+            return
+        self._requested_method = None
+        for row, candidate in enumerate(self.model.visible):
+            if candidate.assembly == method.assembly and candidate.token == method.token:
+                self.view.selectRow(row)
+                return
+
     # --- Reading -------------------------------------------------------------
     def selection(self):
         """The user's assembly selection; empty for none."""
@@ -650,6 +676,7 @@ class CatalogDialog(QDialog):
         ``fresh`` reads every assembly anew instead of taking it from the cache.
         """
         self._stop_worker()
+        self._requested_method = None
         self._assemblies = []
         self._loaded.clear()
         self._cached.clear()
@@ -715,6 +742,8 @@ class CatalogDialog(QDialog):
             self._favorites.enrich_methods(entries)
         if kind == self.kind:
             self._show_progress()
+            if self._requested_method and self._requested_method.assembly == assembly:
+                self._select_requested_method()
 
     def _on_assembly_failed(self, kind, assembly, message):
         reading = self._reads[kind]
@@ -740,6 +769,15 @@ class CatalogDialog(QDialog):
             return
         self.reload_button.setEnabled(True)
         if self._error is None:
+            method = self._requested_method
+            if (kind == METHODS and method and method.assembly not in self._loaded
+                    and method.assembly not in self._failed
+                    and self.engine.is_framework_assembly(method.assembly)
+                    and self.framework_check.isChecked() and not self.selection()):
+                self._toggle_framework(True)
+                if self._worker is not None:
+                    return
+            self._select_requested_method()
             self._show_summary()
 
     def _toggle_framework(self, shown):

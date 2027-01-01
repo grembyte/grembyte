@@ -1,14 +1,16 @@
 """Shared settings for table widgets."""
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer  # pylint: disable=import-error,no-name-in-module
-from PySide6.QtGui import QGuiApplication  # pylint: disable=import-error,no-name-in-module
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QObject, Qt, QTimer  # pylint: disable=import-error,no-name-in-module
+from PySide6.QtGui import QFontDatabase, QGuiApplication  # pylint: disable=import-error,no-name-in-module
 from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-module
     QAbstractButton,
+    QAbstractItemView,
     QComboBox,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMenu,
+    QTableView,
     QTableWidget,
 )
 
@@ -19,6 +21,89 @@ from grembyte.ui.widgets.icons import material_icon
 TABLE_ROW_HEIGHT = 36
 # A column width is saved this long after the user stopped dragging it
 SAVE_DELAY_MS = 300
+
+
+class RowsModel(QAbstractTableModel):
+    """Rows of texts by column, with an optional filter by words."""
+
+    def __init__(self, headers, parent=None, match=str.__contains__):
+        super().__init__(parent)
+        self.match = match
+        self.headers = headers
+        self.rows = []      # (key, cells)
+        self.shown = []     # indexes into rows
+        self._words = []
+
+    def set_rows(self, rows):
+        self.beginResetModel()
+        self.rows = rows
+        self._apply()
+        self.endResetModel()
+
+    def set_filter(self, text):
+        self.beginResetModel()
+        self._words = text.lower().split()
+        self._apply()
+        self.endResetModel()
+
+    def _apply(self):
+        if not self._words:
+            self.shown = list(range(len(self.rows)))
+            return
+        self.shown = []
+        for index, (_key, cells) in enumerate(self.rows):
+            text = " ".join(cells).lower()
+            if all(self.match(text, word) for word in self._words):
+                self.shown.append(index)
+
+    def key(self, row):
+        return self.rows[self.shown[row]][0]
+
+    def row_of(self, key):
+        for row, index in enumerate(self.shown):
+            if self.rows[index][0] == key:
+                return row
+        return None
+
+    def rowCount(self, parent=QModelIndex()):  # pylint: disable=invalid-name
+        return 0 if parent.isValid() else len(self.shown)
+
+    def columnCount(self, parent=QModelIndex()):  # pylint: disable=invalid-name
+        return 0 if parent.isValid() else len(self.headers)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or role not in (Qt.ItemDataRole.DisplayRole,
+                                               Qt.ItemDataRole.ToolTipRole):
+            return None
+        return self.rows[self.shown[index.row()]][1][index.column()]
+
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):  # pylint: disable=invalid-name
+        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
+            return self.headers[section]
+        return None
+
+
+def rows_table(model, stretch_column, translations, monospace=False, widths=()):
+    """Single selection, resizable columns and a copy menu for a RowsModel."""
+    view = QTableView()
+    view.setModel(model)
+    view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    view.setWordWrap(False)
+    view.verticalHeader().setVisible(False)
+    view.verticalHeader().setDefaultSectionSize(24)
+    header = view.horizontalHeader()
+    for column, width in enumerate(widths):
+        header.resizeSection(column, width)
+    for column in range(model.columnCount()):
+        header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch
+                                    if column == stretch_column
+                                    else QHeaderView.ResizeMode.Interactive)
+    if monospace:
+        view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+    resizable_columns(view)
+    copy_menu(view, translations)
+    return view
 
 
 def set_row_height(table):

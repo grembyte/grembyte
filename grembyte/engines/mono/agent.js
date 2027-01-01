@@ -135,6 +135,12 @@ const mono = (() => {
       })),
       // The value of a constant (an enum's names), from the metadata.
       constant: optional(() => exported('mono_field_get_data', 'pointer', ['pointer'])),
+      // Check for FlagsAttribute without constructing any attributes.
+      attributes: optional(() => ({
+        ofClass: blocking('mono_custom_attrs_from_class', 'pointer', ['pointer']),
+        has: blocking('mono_custom_attrs_has_attr', 'int', ['pointer', 'pointer']),
+        free: exported('mono_custom_attrs_free', 'void', ['pointer'])
+      })),
       // The size of a class's static data, for the pointer scan's chain bases.
       staticSize: optional(() => exported('mono_class_data_size', 'int', ['pointer'])),
       // The size of a class's objects, header included (the reference graph).
@@ -1233,8 +1239,8 @@ gpointer run_batch (gpointer data) {
   function layout(klass) {
     // { name, valueType, rank, fields: [{ name, type, offset, static }] }
     // with inherited fields first; for arrays also element type and size.
-    // Static fields also have ``owner`` (the class whose static data holds
-    // them, see staticData) and ``storage``: 'data' there, 'const' (no
+    // Each field has its declaring class as owner. Static fields also have
+    // ``storage``: 'data' there (see staticData), 'const' (no
     // storage; the value is in the metadata only) or 'thread' (per thread).
     const key = klass.toString();
     let result = layouts.get(key);
@@ -1254,13 +1260,13 @@ gpointer run_batch (gpointer data) {
           break;
         const flags = t.fieldFlags(field);
         const entry = {
+          owner: current,
           name: t.fieldName(field).readUtf8String(),
           type: typeInfo(t, t.fieldType(field)),
           offset: t.fieldOffset(field),
           static: (flags & FIELD_STATIC) !== 0
         };
         if (entry.static) {
-          entry.owner = current;
           entry.storage = (flags & FIELD_LITERAL) !== 0 ? 'const'
             : entry.offset === SPECIAL_STATIC_OFFSET ? 'thread' : 'data';
         }
@@ -2828,8 +2834,63 @@ gpointer run_batch (gpointer data) {
           break;
         methods.push(method);
       }
-      visit(cString(c.typeName(c.classType(klass))), methods, klass);
+      visit(cString(c.typeName(c.classType(klass))), methods, klass, row);
     }
+  }
+
+  function typeIndex(assembly) {
+    const c = catalogApi();
+    const t = typesApi();
+    return onMonoThread(() => {
+      const entries = [];
+      eachClass(c, assembly, (name, _methods, klass, row) => {
+        entries.push(managedType(t, klass, name, row));
+      }, false);
+      return entries;
+    });
+  }
+
+  function flagsEnum(klass) {
+    const attrs = api.attributes;
+    const g = api.generics;
+    if (attrs === null || g === null)
+      return false;
+    const flags = classByName(g, 'System.FlagsAttribute', [g.corlib()]);
+    if (flags.isNull())
+      return false;
+    const info = attrs.ofClass(klass);
+    if (info.isNull())
+      return false;
+    try {
+      return attrs.has(info, flags) !== 0;
+    } finally {
+      attrs.free(info);
+    }
+  }
+
+  function typeDetails(entry) {
+    const c = catalogApi();
+    const t = typesApi();
+    const image = imageNamed(c, entry.assembly);
+    if (entry.index < 2 || entry.index > c.tableRows(image, TYPEDEF_TABLE))
+      return null;
+    const klass = c.classGet(image, TYPEDEF_TOKEN | entry.index);
+    if (klass.isNull() || klass.toString() !== entry.id
+        || cString(t.typeName(t.classType(klass))) !== entry.name)
+      return null;
+    const details = { klass, methods: declaredMethods(c, klass, (method, flags) =>
+      catalogMethod(c, method, flags)) };
+    if (t.isEnum(klass)) {
+      const base = t.enumBase(klass);
+      details.base = cString(t.typeName(base));
+      details.flags = flagsEnum(klass);
+      details.values = enumValues(t, klass, t.typeKind(base));
+    }
+    return details;
+  }
+
+  function catalogMethod(c, method, implFlags) {
+    return [...methodEntry(c, method), ...flagsOf(c, method, implFlags), parameterNames(method)];
   }
 
   async function classes(assembly) {
@@ -2840,9 +2901,7 @@ gpointer run_batch (gpointer data) {
       const result = [];
       const implFlags = Memory.alloc(4);
       eachClass(c, assembly, (className, methods) => {
-        result.push([className, methods.map(
-          method => [...methodEntry(c, method), ...flagsOf(c, method, implFlags),
-                     parameterNames(method)])]);
+        result.push([className, methods.map(method => catalogMethod(c, method, implFlags))]);
       });
       return result;
     });
@@ -2966,7 +3025,7 @@ gpointer run_batch (gpointer data) {
   return {
     id: 'mono',
     refresh, locate, name, describe, identify, compile, assemblies, classes, fields,
-    enumValuesNamed, methodsByToken,
+    typeIndex, typeDetails, enumValuesNamed, methodsByToken,
     methodBodies, resolveTokens,
     // JIT code lies in no module file: nothing for the code explorer
     nativeSymbols: () => [],

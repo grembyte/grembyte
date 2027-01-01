@@ -108,6 +108,7 @@ from grembyte.ui.widgets.pointer_cleanup import PointerCleanupDialog, keep_scans
 from grembyte.ui.widgets.favorites import FavoritesDialog, FavoriteStore
 from grembyte.ui.widgets.gas_attributes import GasAttributesDialog
 from grembyte.ui.widgets.object_browser import ObjectBrowserDialog
+from grembyte.ui.widgets.type_explorer import TypeExplorerDialog
 from grembyte.ui.widgets.reference_graph import ReferenceGraphDialog
 from grembyte.ui.widgets.owning_objects import MAX_ADDRESSES, OwningObjectsDialog
 from grembyte.ui.widgets.game_export import GameExportDialog, GameImportDialog
@@ -544,6 +545,7 @@ class MainWindow(QMainWindow):
         self._path_requests = {}
         self._memory_viewer = None
         self._catalog = None
+        self._type_explorer = None
         self._method_monitor = None
         self._method_call = None
         self._trace_dialog = None
@@ -716,6 +718,10 @@ class MainWindow(QMainWindow):
             material_icon("data_object"), self.translations["menu.offline_catalog"])
         self.act_offline_catalog.setToolTip(self.translations["games.menu_tooltip"])
         self.act_offline_catalog.triggered.connect(self._open_offline_catalog)
+
+        self.act_types = view_menu.addAction(
+            material_icon("hub"), self.translations["menu.types"])
+        self.act_types.triggered.connect(self._open_type_explorer)
 
         self.act_trace = view_menu.addAction(
             material_icon("track_changes"), self.translations["menu.trace"])
@@ -1865,6 +1871,7 @@ class MainWindow(QMainWindow):
         for action, tooltip, capability in (
                 (self.act_assemblies, "assemblies.button_tooltip", engine_base.CATALOG),
                 (self.act_catalog, "catalog.button_tooltip", engine_base.CATALOG),
+                (self.act_types, "types.tooltip", engine_base.CATALOG),
                 (self.act_trace, "trace.button_tooltip", engine_base.TRACE)):
             enabled = (self._current_pid is not None and self._engine is not None
                        and self._engine.supports(capability))
@@ -1955,6 +1962,28 @@ class MainWindow(QMainWindow):
         catalog.show()
         catalog.raise_()
         catalog.activateWindow()
+
+    def _open_type_explorer(self):
+        """Browse types of the attached game and follow them to live objects."""
+        if self._current_pid is None or self._engine is None:
+            return
+        dialog = self._type_explorer
+        if dialog is None:
+            dialog = TypeExplorerDialog(self.translations, self._current_pid, self._engine,
+                                        self.script_panel, self._assembly_selection, parent=self)
+            dialog.finished.connect(lambda _result: setattr(self, "_type_explorer", None))
+            dialog.objects_requested.connect(self._show_objects_of_class)
+            dialog.method_requested.connect(self._show_catalog_method)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self._type_explorer = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _show_catalog_method(self, method):
+        self._open_catalog()
+        if self._catalog is not None:
+            self._catalog.show_method(method)
 
     def _open_offline_catalog(self):
         """Show the catalog of a game read before, from the cache (no process needed)."""
@@ -2360,9 +2389,9 @@ class MainWindow(QMainWindow):
         self._object_bases_request = self._object_worker = None
         self._object_hints.clear()
         self._object_bases_next = 0.0
-        for name in ("_assemblies_dialog", "_catalog", "_trace_dialog", "_native_trace_dialog",
-                     "_method_monitor", "_native_monitor", "_method_call", "_code_explorer",
-                     "_objects_dialog", "_gas_dialog", "_memory_viewer"):
+        for name in ("_assemblies_dialog", "_catalog", "_type_explorer", "_trace_dialog",
+                     "_native_trace_dialog", "_method_monitor", "_native_monitor", "_method_call",
+                     "_code_explorer", "_objects_dialog", "_gas_dialog", "_memory_viewer"):
             dialog = getattr(self, name)
             if dialog is not None:
                 close_dialog(dialog)

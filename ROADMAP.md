@@ -1,7 +1,7 @@
 # Roadmap and ideas
 
 Extensions that would help find addresses and hook entry points, and open points from the
-work so far. As of December 2026.
+work so far. As of January 2027.
 
 What Grembyte can do today is described in the [documentation](docs/index.md); what was learned
 while building it is in the [implementation notes](docs/development/implementation-notes.md).
@@ -15,7 +15,7 @@ reusable entry or script. This order takes precedence over the general backlog.
 | --- | --- | --- |
 | 1 | [Compare snapshots](docs/engines/index.md#compare-field-values) | Implemented for Unreal, Mono and IL2CPP. Compare the same live object at two points in time, including nested fields and collections. |
 | 2 | [Persistent field paths](docs/guide/addresses.md#tracking-a-field-path) | Implemented for reflected fields, Unreal arrays, Unity arrays and lists. Select by position or a unique integer field. IL2CPP requires a searchable Unity object at the root. |
-| 3 | [Data type explorer](#data-type-explorer-monoil2cpp-and-unreal) | Next. Connect types, inheritance, enums and methods to live instances and the inspector. |
+| 3 | [Data type explorer](#data-type-explorer-monoil2cpp-and-unreal) | First version available for Unreal, Mono and IL2CPP. Follow-ups include C struct export and pointer chain editing by field name. |
 | 4 | Generate scripts from fields | Offer parameterised templates for assigning, scaling and clamping a value, with a preview. The comparison already opens a manual draft with the path. |
 | 5 | Unreal DataTable editor | Browse typed rows, filter, edit multiple values and restore originals. |
 | 6 | [IL2CPP object browser](#object-browser-follow-ups) and reference graph | Enumerate managed instances and follow incoming and outgoing references. |
@@ -333,25 +333,19 @@ fits.
 
 ### Data type explorer (Mono/IL2CPP and Unreal)
 
-The catalog lists methods and, switched to **Fields**, the fields each class declares with
-type and offset; the types themselves are only seen one at a time, as an argument in
-**Call method** or an object in the inspector. A type explorer would browse all types the
-adapters know, searchable like the catalog:
+The [data type explorer](docs/engines/index.md#data-type-explorer) lists loaded classes,
+structs and enums, including Unreal Blueprint classes. It shows inherited fields, static
+values and addresses in Unity, selected Unreal property flags, base types, direct subclasses
+and declared methods. Follow a field to its type, a method to the catalog or a class to
+the object browser (Mono and Unreal).
 
-- **Classes and structs:** all fields of a type at once (inherited ones marked), base class
-  and derived classes, the methods (linking to the catalog). Static fields with their current
-  value and the address of their class's static data (as the pointer scan's chain bases),
-  all at once (the field catalog shows them one at a time, with change and address list).
-- **Enums:** names and values, the base type, `[Flags]` shown as such. The adapters already
-  read them for **Call method** (Mono from the constants' metadata, Unreal from `UEnum`).
-- **Unreal:** `UClass`, `UScriptStruct` and `UEnum` from reflection, with property flags
-  (`BlueprintReadWrite`, `Replicated`, ...) and the Blueprint classes of loaded packages.
-- **Links:** open a live object of the type in the object inspector (`findObjects`, or the
-  object browser below), copy a
-  type as a C struct for the structure view (proposal 3), and give offsets to the pointer
-  chain dialog, so `GameState.s_playerCharacter → m_Inventory → currencyTotalValue` can be
-  entered by field names instead of hex offsets.
-- Type names as C# writes them (`StrongholdAdventure.Type`), as the catalog shows them.
+Still open:
+
+- Copy a type as a C struct for the proposed structure view.
+- Pass field offsets to the pointer chain dialog so a chain such as
+  `GameState.s_playerCharacter → m_Inventory → currencyTotalValue` can be entered by name.
+- Show numeric enum values on IL2CPP and link its classes to live instances once its
+  object browser is available.
 
 ### Object browser: follow-ups
 
