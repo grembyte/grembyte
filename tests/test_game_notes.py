@@ -1,6 +1,6 @@
 """The notes window per saved game, its choice of a game, and their storage."""
 
-from pathlib import Path
+import pytest
 
 from grembyte.core.achievement_roadmap import ROADMAP_TITLE, achievement, merged_roadmap
 from grembyte.db.models import GameNote, Process
@@ -21,7 +21,23 @@ from tests.test_game_export import (  # noqa: F401  pylint: disable=unused-impor
 )
 
 POE = "/steam/common/PoE/PillarsOfEternity"
-ROADMAP_FILE = Path(__file__).resolve().parents[1] / "examples" / "FFRS-Achievement-Roadmap.json"
+
+
+@pytest.fixture(name="roadmap_file")
+def fixture_roadmap_file(tmp_path, sessions, repository):
+    with sessions() as session:
+        game = Process(name="Example.exe", path=r"C:\Example.exe")
+        session.add(game)
+        session.commit()
+        target = game.id
+    body = "## Exploration\n" + "".join(
+        f"- [ ] Key {i} – Find the key and open gate {i}.\n" for i in range(1, 41))
+    notes = NoteRepository(sessions)
+    notes.save_notes(target, roadmap=body)
+    path = tmp_path / "roadmap.json"
+    repository.write_export("Example.exe", path)
+    notes.save_notes(target, roadmap="")
+    return path
 
 
 def test_merged_text_appends_only_what_is_new():
@@ -105,10 +121,11 @@ def _dialog(translations, sessions, process_id, game="PillarsOfEternity"):
     return GameNotesDialog(translations, process_id, game, repository=NoteRepository(sessions))
 
 
-def test_roadmap_imported_first_stays_separate_when_editing_and_clearing(sessions, repository):
+def test_roadmap_imported_first_stays_separate_when_editing_and_clearing(
+        sessions, repository, roadmap_file):
     poe = _process_id(sessions, "PillarsOfEternity", POE)
     notes = NoteRepository(sessions)
-    repository.import_export(read_export(ROADMAP_FILE), poe)
+    repository.import_export(read_export(roadmap_file), poe)
     assert notes.first_note(poe) is None
     roadmap = notes.window_notes(poe)[1]
     assert roadmap.title == ROADMAP_TITLE
@@ -168,8 +185,8 @@ def test_roadmap_edits_and_checks_survive_game_switch_and_close(
         dialog.close()
 
 
-def test_example_roadmap_check_filter_export_and_reimport(qt_app, translations, sessions,
-                                                         repository):
+def test_roadmap_check_filter_export_and_reimport(qt_app, translations, sessions, repository,
+                                                 roadmap_file):
     # pylint: disable=import-outside-toplevel
     from PySide6.QtCore import Qt  # pylint: disable=import-error,no-name-in-module
     from PySide6.QtTest import QTest  # pylint: disable=import-error,no-name-in-module
@@ -177,20 +194,15 @@ def test_example_roadmap_check_filter_export_and_reimport(qt_app, translations, 
 
     from grembyte.ui.widgets.game_export import GameImportDialog
 
-    export = read_export(ROADMAP_FILE)
-    assert export["game"] == "FFRS-Win64-Shipping.exe"
+    export = read_export(roadmap_file)
     counts = export_counts(export)
     assert counts["notes"] == sum(counts.values()) == 1
     assert not export["templates"]
-    with sessions() as session:
-        game = Process(name=export["game"], path=export["processes"][0]["path"])
-        session.add(game)
-        session.commit()
-        target = game.id
+    target = _process_id(sessions, export["game"], export["processes"][0]["path"])
     notes = NoteRepository(sessions)
     notes.save_first_note(target, "Gold")
     importer = GameImportDialog(translations, repository)
-    importer.load_file(ROADMAP_FILE)
+    importer.load_file(roadmap_file)
     assert importer.selected_process.process_id == target and importer.merge.isChecked()
     importer.import_button.click()
     assert importer.result.added["notes"] == 1
@@ -198,7 +210,7 @@ def test_example_roadmap_check_filter_export_and_reimport(qt_app, translations, 
     tasks = [task for line in original.splitlines() if (task := achievement(line))]
     assert len(tasks) == len({task.title for task in tasks}) == 40
     assert all(task.hint and not task.unlocked for task in tasks)
-    assert tasks[0].title == "Kweh!" and tasks[-1].title == "Ultimative Imagination"
+    assert tasks[0].title == "Key 1" and tasks[-1].title == "Key 40"
     dialog = _dialog(translations, sessions, target, export["game"])
     roadmap = dialog.roadmap
     try:
