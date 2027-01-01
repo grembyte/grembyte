@@ -49,6 +49,7 @@ from grembyte.ui.widgets.hook_debug import HookDebugWindow
 from grembyte.ui.widgets.icons import material_icon, set_button_icon, theme_color
 from grembyte.ui.widgets.inspection import Inspections
 from grembyte.ui.widgets.spin_boxes import SpinBox
+from grembyte.ui.widgets.status_switch import StatusColumn
 from grembyte.ui.widgets.syntax_hint import SyntaxHint
 from grembyte.ui.widgets.table import (
     add_copy_actions, add_delete_action, resizable_columns, set_row_height)
@@ -571,6 +572,7 @@ class HookPanel(QGroupBox):
         self.table.setHorizontalHeaderLabels(
             [self.translations[key] for key in self._COLUMNS]
         )
+        self._status_column = StatusColumn(self.table, 4, self.translations, "hooks")
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -765,6 +767,10 @@ class HookPanel(QGroupBox):
             item = QTableWidgetItem()
             self.table.setItem(row, column, item)
         item.setText(text)
+        if column == 0:
+            switch = self.table.cellWidget(row, 4)
+            if switch is not None:
+                switch.setAccessibleName(self._hook_name(hook_id))
         if color is not None:
             item.setForeground(QColor(color))
         if tooltip is not None:
@@ -775,13 +781,9 @@ class HookPanel(QGroupBox):
         if state is None:
             return
         state["status"] = status
-        self._set_cell(
-            hook_id,
-            4,
-            self.translations[f"hooks.status_{status}"],
-            theme_color(_STATUS_COLORS[status]),
-            tooltip,
-        )
+        self._status_column.set_status(
+            self._row_of(hook_id), status, _STATUS_COLORS[status], state["spec"].enabled,
+            self._hook_name(hook_id), lambda enabled: self._set_enabled(hook_id, enabled), tooltip)
         self._update_buttons()
 
     def _update_buttons(self):

@@ -1,5 +1,6 @@
 """Hotkeys that run scripts while the game has the focus (see grembyte.core.hotkeys)."""
 
+import json
 import os
 
 import pytest
@@ -57,23 +58,25 @@ def test_overlay_uses_the_selected_language_and_its_own_setting(monkeypatch):
     messages.use(load_translations("de"))
     played, shown = [], []
     monkeypatch.setattr(sounds, "play", played.append)
-    monkeypatch.setattr(kde, "show_osd", lambda text, position: shown.append((text, position)))
+    monkeypatch.setattr(kde, "show_osd", lambda *args: shown.append(args))
     try:
         settings.apply({"hotkey_sounds": False, "hotkey_overlay": True,
                         "hotkey_overlay_position": "top_left"})
-        hotkeys.report_run("Gold", "100")
-        hotkeys.report_run("Tempo", "true")
-        hotkeys.report_run("Tempo", "false")
-        hotkeys.report_run("Heilen", error="TypeError: x")
+        hotkeys.report_run("Gold", {"result": "100"})
+        hotkeys.report_run("Tempo", {"result": "true"})
+        hotkeys.report_run("Tempo", {"result": "false"})
+        hotkeys.report_run("Heilen", {"error": "TypeError: x"}, duration_ms=3500)
         hotkeys.report_toggle("Heilen", False)
         hotkeys.report_toggle("Heilen", True)
-        assert [text for text, _ in shown] == [
+        assert [text for text, _, _ in shown] == [
             "Gold – Ausgeführt", "Tempo – Aktiviert", "Tempo – Deaktiviert",
             "Heilen – Fehlgeschlagen", "Heilen – Pausiert", "Heilen – Fortgesetzt"]
-        assert {position for _, position in shown} == {"top_left"}
+        assert {position for _, position, _ in shown} == {"top_left"}
+        assert [ms for _, _, ms in shown] == [1800, 1800, 1800, 3500, 1800, 1800]
         assert not played
         settings.apply({"hotkey_sounds": True, "hotkey_overlay": False})
-        hotkeys.report_run("Gold")
+        hotkeys.report_run("Gold", {"result": '"100"', "resultIsString": True},
+                           overlay_result=True)
         hotkeys.report_toggle("Heilen", False)
         assert played == [sounds.SUCCESS, sounds.OFF]
         assert len(shown) == 6
@@ -86,9 +89,43 @@ def test_a_long_label_leaves_room_for_the_outcome(monkeypatch):
     from grembyte.platform import kde
 
     shown = []
-    monkeypatch.setattr(kde, "show_osd", lambda text, _position: shown.append(text))
-    hotkeys.report_run("Gold\n" + "x" * 100, error="error")
+    monkeypatch.setattr(kde, "show_osd", lambda text, _position, _ms: shown.append(text))
+    hotkeys.report_run("Gold\n" + "x" * 100, {"error": "error"})
     assert shown == ["Gold " + "x" * (hotkeys.MAX_LABEL - 6) + "… – Failed"]
+
+
+def test_overlay_only_uses_returned_strings_when_requested(monkeypatch):
+    # pylint: disable=import-outside-toplevel
+    from grembyte.core import sounds
+    from grembyte.platform import kde
+
+    played, shown = [], []
+    monkeypatch.setattr(sounds, "play", played.append)
+    monkeypatch.setattr(kde, "show_osd", lambda text, _position, _ms: shown.append(text))
+    progress = '  Schocks 7/10\nResonanzen "Blitz" 3/5  '
+    run = {"result": json.dumps(progress), "resultIsString": True}
+    hotkeys.report_run("FFRS", run)
+    hotkeys.report_run("FFRS", run, overlay_result=True)
+    assert shown == ["FFRS – Completed", 'FFRS – Schocks 7/10 Resonanzen "Blitz" 3/5']
+    assert run["result"] == json.dumps(progress)
+
+    for payload, expected, sound in (
+            ({"result": '"false"', "resultIsString": True}, "false", sounds.SUCCESS),
+            ({"result": "false"}, "Disabled", sounds.OFF),
+            ({"result": "true"}, "Enabled", sounds.ON),
+            ({"result": "42"}, "Completed", sounds.SUCCESS),
+            ({"result": '"quoted object"'}, "Completed", sounds.SUCCESS),
+            ({"result": '""', "resultIsString": True}, "Completed", sounds.SUCCESS),
+            ({"result": json.dumps(" \n\t"), "resultIsString": True}, "Completed", sounds.SUCCESS),
+            ({"result": ""}, "Completed", sounds.SUCCESS),
+            ({**run, "error": "Oops"}, "Failed", sounds.ERROR)):
+        hotkeys.report_run("FFRS", payload, overlay_result=True)
+        assert shown[-1] == f"FFRS – {expected}"
+        assert played[-1] == sound
+
+    hotkeys.report_run("FFRS", {"result": json.dumps("x" * 300), "resultIsString": True},
+                       overlay_result=True)
+    assert shown[-1] == "FFRS – " + "x" * (hotkeys.MAX_RESULT - 1) + "…"
 
 
 def test_a_hotkey_fires_once_per_press_with_exactly_its_modifiers(qt_app):

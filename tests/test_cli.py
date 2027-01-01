@@ -304,6 +304,7 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
         script_added = Signal(int)
         script_failed = Signal(int, str)
         script_ran = Signal(int, object)
+        group_step_finished = Signal(int, object)
         lookups_learned = Signal(int, object)
 
     class FakeWorker:
@@ -312,7 +313,7 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
         def __init__(self, _pid, language="en"):
             self.signals = Signals()
             for name in ("worker_failed", "script_added", "script_failed", "script_ran",
-                         "lookups_learned"):
+                         "group_step_finished", "lookups_learned"):
                 setattr(self, name, getattr(self.signals, name))
             self.runs = []
             self.updates = []
@@ -342,21 +343,25 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
     played = []
     monkeypatch.setattr(sounds, "play", played.append)
     shown = []
-    monkeypatch.setattr(kde, "show_osd", lambda text, position: shown.append((text, position)))
+    monkeypatch.setattr(kde, "show_osd", lambda *args: shown.append(args))
     monkeypatch.setattr(scripts, "ScriptWorker", FakeWorker)
     monkeypatch.setattr(keyboard_module, "open_reader", lambda: keyboard)
 
-    def row(row_id, label, mode, hotkey=None, enabled=True):
+    def row(row_id, label, mode, hotkey=None, enabled=True, overlay_result=False,
+            overlay_duration_ms=1800):
         return SimpleNamespace(id=row_id, label=label, source="return 1;", mode=mode,
                                seconds=5.0, enabled=enabled, params=None, hotkey=hotkey,
-                               lookups=None)
+                               lookups=None, overlay_result=overlay_result,
+                               overlay_duration_ms=overlay_duration_ms)
 
-    rows = [row(1, "Gold", "manual", "Ctrl+G"), row(2, "Heal", "manual"),
+    rows = [row(1, "Gold", "manual", "Ctrl+G", overlay_result=True, overlay_duration_ms=4200),
+            row(2, "Heal", "manual"),
             row(3, "Paused", "manual", "F9", enabled=False), row(4, "Tick", "repeat"),
-            row(5, "Regenerate", "repeat", "F8", enabled=False)]
+            row(5, "Regenerate", "repeat", "F8", enabled=False, overlay_duration_ms=3600)]
     stored = []
     repository = SimpleNamespace(
         list_scripts=lambda _process_id: rows,
+        list_groups=lambda _process_id: [],
         update_script=lambda row_id, **fields: stored.append((row_id, fields)))
     game = cli.AttachedGame(4242, "PillarsOfEternity", 1, None, repository)
     game._start("scripts")
@@ -369,14 +374,14 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
         game.hotkeys.poll()
         assert worker.runs == [(1, None)]
         assert not shown
-        worker.script_ran.emit(1, {"result": "Gold +1000", "error": None})
+        worker.script_ran.emit(1, {"result": "1000", "error": None})
         worker.script_added.emit(1)
         # A sound for a run the hotkey started, once it is in; none for the others
         assert played == [sounds.SUCCESS]
         worker.script_ran.emit(4, {"result": "tick", "error": None})
         worker.script_ran.emit(1, {"result": "again", "error": None})
         assert played == [sounds.SUCCESS]
-        assert shown == [("Gold – Completed", "plasma")]
+        assert shown == [("Gold – Completed", "plasma", 4200)]
         for result, error, sound in (("true", None, sounds.ON), ("false", None, sounds.OFF),
                                      ("", "TypeError: x", sounds.ERROR)):
             keyboard.down = set()
@@ -391,7 +396,7 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
         game.hotkeys.poll()
         worker.script_failed.emit(1, "the session ended")
         assert played[-1] == sounds.ERROR and len(played) == 5
-        assert [text for text, _ in shown[1:]] == [
+        assert [text for text, _, _ in shown[1:]] == [
             "Gold – Enabled", "Gold – Disabled", "Gold – Failed", "Gold – Failed"]
         # The repeating script: resumed, then paused, saved; never run
         for enabled, sound in ((True, sounds.ON), (False, sounds.OFF)):
@@ -403,8 +408,8 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
             assert stored[-1] == (5, {"enabled": enabled})  # the saved row's
             assert played[-1] == sound
         assert (4, None) not in worker.runs
-        assert shown[5:] == [("Regenerate – Resumed", "plasma"),
-                             ("Regenerate – Paused", "plasma")]
+        assert shown[5:] == [("Regenerate – Resumed", "plasma", 3600),
+                             ("Regenerate – Paused", "plasma", 3600)]
         del played[5:]
         # Off in the settings (or by --no-sound): silent
         app_settings.apply({"hotkey_sounds": False, "hotkey_overlay_position": "bottom_right"})
@@ -412,9 +417,9 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
         game.hotkeys.poll()
         keyboard.down = {"ctrl", "G"}
         game.hotkeys.poll()
-        worker.script_ran.emit(1, {"result": "Gold +1000", "error": None})
+        worker.script_ran.emit(1, {"result": '"+1000"', "resultIsString": True, "error": None})
         assert len(played) == 5
-        assert shown[7:] == [("Gold – Completed", "bottom_right")]  # --no-sound keeps the overlay
+        assert shown[7:] == [("Gold – +1000", "bottom_right", 4200)]
         # What a script looked up is kept with its saved row (by the row's id)
         worker.lookups_learned.emit(4, [["class", "PlayerController"]])
         assert stored[-1] == (5, {"lookups": '[["class", "PlayerController"]]'})
@@ -425,7 +430,7 @@ def test_grembyte_cli_runs_manual_scripts_by_their_hotkeys(monkeypatch, capsys):
     assert keyboard.closed
     output = capsys.readouterr().err
     assert 'Ctrl+G: running script "Gold".' in output
-    assert 'Script "Gold": Gold +1000' in output
+    assert 'Script "Gold": "+1000"' in output
     assert 'Script "Gold" runs on Ctrl+G.' in output
     assert 'F8: script "Regenerate" resumed.' in output
     assert 'F8: script "Regenerate" paused.' in output

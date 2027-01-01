@@ -23,9 +23,9 @@ from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-modul
     QLabel,
     QLineEdit,
     QMenu,
-    QPlainTextEdit,
     QTextBrowser,
     QPushButton,
+    QRadioButton,
     QSplitter,
     QTabWidget,
     QTableWidget,
@@ -36,9 +36,11 @@ from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-modul
 from sqlalchemy.exc import SQLAlchemyError
 
 from grembyte.core import hotkeys, messages
+from grembyte.core.script_groups import GroupRunner
+from grembyte.core.settings import DEFAULT_OVERLAY_MS
 from grembyte.features.scripts import (
-    HOTKEY_MODES, MIN_REPEAT_SECONDS, MODES, ScriptSpec, ScriptWorker, lookups_to_json,
-    params_to_json, spec_from_saved)
+    HOTKEY_MODES, MAX_OVERLAY_MS, MIN_OVERLAY_MS, MIN_REPEAT_SECONDS, MODES, ScriptSpec,
+    ScriptWorker, lookups_to_json, params_to_json, spec_from_saved)
 from grembyte.platform.keyboard import open_reader
 from grembyte.hooks.syntax import BODY
 from grembyte.ui.widgets.code_completion import SCRIPT
@@ -50,8 +52,10 @@ from grembyte.ui.widgets.icons import material_icon, set_button_icon, theme_colo
 from grembyte.ui.widgets.inspection import Inspections
 from grembyte.ui.widgets.labels import DocsHint, WrappedLabel
 from grembyte.ui.widgets.member_lookup import MemberLookup
+from grembyte.ui.widgets.script_groups import GroupDialog
 from grembyte.ui.widgets.script_params import ParamEditor, ScriptRunDialog
 from grembyte.ui.widgets.spin_boxes import DoubleSpinBox
+from grembyte.ui.widgets.status_switch import StatusColumn
 from grembyte.ui.widgets.syntax_hint import SyntaxHint
 from grembyte.ui.widgets.table import (
     add_copy_actions, add_delete_action, resizable_columns, select_clicked_row, set_row_height)
@@ -93,8 +97,15 @@ def timing_text(translations, spec):
     return f"{text}, {spec.hotkey}" if spec.hotkey else text
 
 
+def _editor_fields(spec):
+    """Fields saved identically for new and existing scripts, even after the game exits."""
+    return {"label": spec.label, "source": spec.source, "mode": spec.mode,
+            "seconds": spec.seconds, "hotkey": spec.hotkey, "overlay_result": spec.overlay_result,
+            "overlay_duration_ms": spec.overlay_duration_ms}
+
+
 class ScriptDialog(EditorDialog):
-    """Create or edit a script: description, when it runs, its code and parameters.
+    """Create or edit a script, its schedule, parameters and hotkey overlay.
 
     Not modal: the object inspector, the notes and the object browser stay
     usable while it is open, and it docks in the main window (see
@@ -133,7 +144,7 @@ class ScriptDialog(EditorDialog):
         self.seconds_spin = DoubleSpinBox()
         self.seconds_spin.setRange(0, 24 * 3600)
         self.seconds_spin.setDecimals(1)
-        self.seconds_spin.setSuffix(" s")
+        self.seconds_spin.setSuffix(translations["scripts.seconds_suffix"])
         self.seconds_spin.setValue(spec.seconds if spec else 60)
         timing.addWidget(self.mode_combo, 1)
         timing.addWidget(self.seconds_spin)
@@ -167,6 +178,7 @@ class ScriptDialog(EditorDialog):
         self.param_editor = ParamEditor(translations, spec.params if spec else (),
                                         engine=engine, members=members)
         self.tabs.addTab(self.param_editor, translations["scripts.params"])
+        self.tabs.addTab(self._overlay_page(spec), translations["scripts.overlay"])
         # The parameters are offered after ctx.args. in the code, also the
         # ones added or renamed before saving
         # (a method, not a lambda: Qt disconnects it when the dialog goes)
@@ -184,6 +196,35 @@ class ScriptDialog(EditorDialog):
         self.setup_editor(translations, (spec.label if spec else "")
                           or translations["scripts.editor_tab"], save_check)
         buttons.insertWidget(0, self.pin_button)
+
+    def _overlay_page(self, spec):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(WrappedLabel(self.translations["scripts.overlay_intro"]))
+        self.overlay_status = QRadioButton(self.translations["scripts.overlay_status"])
+        self.overlay_result = QRadioButton(self.translations["scripts.overlay_result"])
+        layout.addWidget(self.overlay_status)
+        layout.addWidget(self.overlay_result)
+        if spec and spec.overlay_result:
+            self.overlay_result.setChecked(True)
+        else:
+            self.overlay_status.setChecked(True)
+        self.overlay_duration = DoubleSpinBox()
+        self.overlay_duration.setDecimals(1)
+        self.overlay_duration.setRange(MIN_OVERLAY_MS / 1000, MAX_OVERLAY_MS / 1000)
+        self.overlay_duration.setSingleStep(0.1)
+        self.overlay_duration.setSuffix(self.translations["scripts.seconds_suffix"])
+        duration_ms = spec.overlay_duration_ms if spec else DEFAULT_OVERLAY_MS
+        self.overlay_duration.setValue(duration_ms / 1000)
+        self.overlay_duration.setToolTip(self.translations["scripts.overlay_duration_tooltip"])
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        form.addRow(self.translations["scripts.overlay_duration"], self.overlay_duration)
+        layout.addLayout(form)
+        layout.addWidget(DocsHint(self.translations, self.translations["scripts.overlay_help"],
+                                  "guide/scripts/#kde-overlay"))
+        layout.addStretch()
+        return page
 
     def _link_clicked(self, link, position):
         self.inspect_requested.emit(link, position)
@@ -230,7 +271,9 @@ class ScriptDialog(EditorDialog):
             return
         try:
             spec = ScriptSpec(source, mode, seconds, self._enabled,
-                              self.label_edit.text().strip(), params, hotkey)
+                              self.label_edit.text().strip(), params, hotkey,
+                              overlay_result=self.overlay_result.isChecked(),
+                              overlay_duration_ms=round(self.overlay_duration.value() * 1000))
         except ValueError as error:
             self.tabs.setCurrentIndex(1)
             self.error_label.setText(messages.describe(error))
@@ -285,8 +328,11 @@ class ScriptPanel(QGroupBox):
         self._worker = None
         # runs manual scripts by their hotkeys while the game has the focus
         self._hotkeys = None
-        # Script id -> label at the time the hotkey started the pending run
+        # Script id -> label and overlay choice when the hotkey started the run
         self._hotkey_runs = {}
+        self._groups = []
+        self._group_runner = None
+        self._group_dialog = None
         # the inspectors of objects scripts returned (with the worker's agent)
         self.inspections = None
         # objects scripts returned, by their number in the log's links
@@ -318,11 +364,14 @@ class ScriptPanel(QGroupBox):
         self.btn_toggle = QPushButton(self.translations["scripts.pause"])
         set_button_icon(self.btn_toggle, "pause")
         self.btn_toggle.clicked.connect(self._toggle_selected)
+        self.btn_groups = QPushButton(self.translations["scripts.groups"])
+        set_button_icon(self.btn_groups, "playlist_add")
+        self.btn_groups.clicked.connect(self._manage_groups)
         self.btn_remove = QPushButton(self.translations["scripts.remove"])
         self.btn_remove.setObjectName("btn_danger")
         set_button_icon(self.btn_remove, "delete")
         self.btn_remove.clicked.connect(self._remove_selected)
-        for button in (self.btn_new, self.btn_edit, self.btn_run, self.btn_toggle):
+        for button in (self.btn_new, self.btn_edit, self.btn_run, self.btn_toggle, self.btn_groups):
             controls.addWidget(button)
         self.status_label = QLabel(self.translations["scripts.hint"])
         self.status_label.setWordWrap(True)
@@ -333,6 +382,7 @@ class ScriptPanel(QGroupBox):
         splitter = QSplitter(Qt.Orientation.Vertical)
         self.table = QTableWidget(0, len(self._COLUMNS))
         self.table.setHorizontalHeaderLabels([self.translations[key] for key in self._COLUMNS])
+        self._status_column = StatusColumn(self.table, 2, self.translations, "scripts")
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -442,8 +492,11 @@ class ScriptPanel(QGroupBox):
             return
         state["status"] = status
         state["message"] = message
-        self._set_cell(script_id, 2, self.translations[f"scripts.status_{status}"],
-                       theme_color(STATUS_COLORS[status]), tooltip=message)
+        spec = state["spec"]
+        self._status_column.set_status(
+            self._row_of(script_id), status, STATUS_COLORS[status], spec.enabled,
+            spec.label or self.translations["scripts.unnamed"],
+            lambda: self._toggle_script(script_id), message)
         self._update_buttons()
 
     def _update_buttons(self):
@@ -451,6 +504,8 @@ class ScriptPanel(QGroupBox):
         state = self._scripts.get(script_id)
         attached = self._pid is not None
         self.btn_new.setEnabled(attached)
+        self.btn_groups.setEnabled(self._group_runner is not None and any(
+            item["saved_id"] is not None for item in self._scripts.values()))
         for button in (self.btn_edit, self.btn_run, self.btn_toggle, self.btn_remove):
             button.setEnabled(state is not None)
         if state is not None:
@@ -515,6 +570,8 @@ class ScriptPanel(QGroupBox):
         worker = self._worker
         self._worker = None
         self._hotkey_runs.clear()
+        self._stop_groups()
+        self._groups = []
         if self._hotkeys is not None:
             self._hotkeys.close()
             self._hotkeys = None
@@ -545,6 +602,7 @@ class ScriptPanel(QGroupBox):
         if self._repository is None or self._process_id is None:
             return
         saved_scripts = self._store(self._repository.list_scripts, self._process_id) or []
+        self._groups = self._store(self._repository.list_groups, self._process_id) or []
         for saved in saved_scripts:
             try:
                 spec = spec_from_saved(saved)
@@ -563,6 +621,8 @@ class ScriptPanel(QGroupBox):
         if worker is not None and worker.isRunning():
             return worker
         worker = ScriptWorker(self._pid, self, self.language)
+        self._group_runner = GroupRunner(worker, self._group_script, self._group_changed,
+                                         self._group_log)
         worker.script_added.connect(lambda script_id: self._on_added(worker, script_id))
         worker.script_updated.connect(lambda script_id: self._on_added(worker, script_id))
         worker.script_removed.connect(lambda script_id: self._on_removed(worker, script_id))
@@ -593,10 +653,8 @@ class ScriptPanel(QGroupBox):
             return None
         if saved_id is None and self._process_id is not None:
             saved_id = self._store(self._repository.add_script, self._process_id,
-                                   label=spec.label, source=spec.source, mode=spec.mode,
-                                   seconds=spec.seconds, enabled=spec.enabled,
-                                   params=params_to_json(spec.params), hotkey=spec.hotkey,
-                                   lookups=lookups_to_json(spec.lookups))
+                                   enabled=spec.enabled, params=params_to_json(spec.params),
+                                   lookups=lookups_to_json(spec.lookups), **_editor_fields(spec))
         script_id = self._ensure_worker().add_script(spec)
         self._scripts[script_id] = {"spec": spec, "saved_id": saved_id, "status": "starting",
                                     "runs": 0, "last": "", "last_args": last_args or {},
@@ -719,6 +777,10 @@ class ScriptPanel(QGroupBox):
         another game than the script's, or to none and nothing can keep it."""
         if self._process_id is not None and editor.process_id not in (None, self._process_id):
             return self.translations["scripts.editor_other_game"]
+        if editor.mode_combo.currentData() in HOTKEY_MODES:
+            key = editor.hotkey()
+            if key and any(group.hotkey == key for group in self._groups):
+                return self.translations["scripts.group_key_taken"].format(hotkey=key)
         if self._running_script(editor) is not None or editor.saved_id is not None:
             return None
         if self._pid is None and (self._repository is None or editor.process_id is None):
@@ -745,20 +807,19 @@ class ScriptPanel(QGroupBox):
         a new script."""
         running = self._running_script(editor)
         if running is not None:
-            self._replace_spec(running, spec)
+            # A switch or group may have changed the schedule with the editor open.
+            self._replace_spec(running, dataclasses.replace(
+                spec, enabled=self._scripts[running]["spec"].enabled))
         elif editor.saved_id is not None:
-            self._store(self._repository.update_script, editor.saved_id, label=spec.label,
-                        source=spec.source, mode=spec.mode, seconds=spec.seconds,
-                        enabled=spec.enabled, params=params_to_json(spec.params) or "",
-                        hotkey=spec.hotkey)
+            self._store(self._repository.update_script, editor.saved_id,
+                        params=params_to_json(spec.params) or "", **_editor_fields(spec))
             self.status_label.setText(self.translations["scripts.editor_saved_for_later"])
         elif self._pid is not None:
             self.add_script(spec)
         elif self._repository is not None and editor.process_id is not None:
-            self._store(self._repository.add_script, editor.process_id, label=spec.label,
-                        source=spec.source, mode=spec.mode, seconds=spec.seconds,
+            self._store(self._repository.add_script, editor.process_id,
                         enabled=spec.enabled, params=params_to_json(spec.params),
-                        hotkey=spec.hotkey, lookups=lookups_to_json(spec.lookups))
+                        lookups=lookups_to_json(spec.lookups), **_editor_fields(spec))
             self.status_label.setText(self.translations["scripts.editor_saved_for_later"])
 
     def _copy_selected(self):
@@ -780,10 +841,9 @@ class ScriptPanel(QGroupBox):
             spec = dataclasses.replace(spec, lookups=state["spec"].lookups)
         state["spec"] = spec
         if state["saved_id"] is not None:
-            self._store(self._repository.update_script, state["saved_id"], label=spec.label,
-                        source=spec.source, mode=spec.mode, seconds=spec.seconds,
+            self._store(self._repository.update_script, state["saved_id"],
                         enabled=spec.enabled, params=params_to_json(spec.params) or "",
-                        hotkey=spec.hotkey)
+                        **_editor_fields(spec))
         if state["status"] in _STOPPED:
             # Its code did not compile, or its session ended: try it as a new
             # script of the (new) worker.
@@ -795,7 +855,9 @@ class ScriptPanel(QGroupBox):
         self._update_hotkeys()
 
     def _toggle_selected(self):
-        script_id = self._selected_id()
+        self._toggle_script(self._selected_id())
+
+    def _toggle_script(self, script_id):
         state = self._scripts.get(script_id)
         if state is None:
             return
@@ -829,6 +891,48 @@ class ScriptPanel(QGroupBox):
     def _remove_selected(self):
         self.remove_script(self._selected_id())
 
+    def _stop_groups(self):
+        if self._group_dialog is not None:
+            self._group_dialog.reject()
+        if self._group_runner is not None:
+            self._group_runner.cancel()
+            self._group_runner = None
+
+    def _manage_groups(self):
+        scripts = {state["saved_id"]: state["spec"] for state in self._scripts.values()
+                   if state["saved_id"] is not None}
+        dialog = GroupDialog(self.translations, self._repository, self._process_id,
+                             scripts, self._groups, self._group_runner, self)
+        self._group_dialog = dialog
+        dialog.changed.connect(self._groups_changed)
+        dialog.run_requested.connect(self._group_runner.start)
+        dialog.exec()
+        self._group_dialog = None
+        dialog.deleteLater()
+
+    def _groups_changed(self, groups):
+        self._groups = groups
+        self._update_hotkeys()
+
+    def _group_script(self, saved_id):
+        return next(((script_id, state["spec"]) for script_id, state in self._scripts.items()
+                     if state["saved_id"] == saved_id and state["status"] not in _STOPPED), None)
+
+    def _group_changed(self, script_id, enabled):
+        state = self._scripts.get(script_id)
+        if state is None:
+            return self.translations["scripts.group_unavailable"]
+        state["spec"] = dataclasses.replace(state["spec"], enabled=enabled)
+        self._on_added(self._worker, script_id)
+        try:
+            self._repository.update_script(state["saved_id"], enabled=enabled)
+        except SQLAlchemyError as error:
+            return self.translations["scripts.db_failed"].format(message=error)
+        return None
+
+    def _group_log(self, key, **params):
+        self._log(f"{datetime.now().strftime('%H:%M:%S')} " + self.translations[key].format(**params))
+
     # ------------------------------------------------------------------
     # Hotkeys
     # ------------------------------------------------------------------
@@ -845,6 +949,7 @@ class ScriptPanel(QGroupBox):
         """Listen for the hotkeys of the scripts, or stop when none has one."""
         wanted = {self._scripts[script_id]["spec"].hotkey
                   for script_id in self._hotkey_scripts()}
+        wanted.update(group.hotkey for group in self._groups if group.hotkey)
         if self._pid is None or (not wanted and self._hotkeys is None):
             return
         if self._hotkeys is None:
@@ -861,8 +966,13 @@ class ScriptPanel(QGroupBox):
     def _on_hotkey(self, hotkey):
         if self._worker is None:
             return
+        for group in self._groups:
+            if group.hotkey == hotkey:
+                self._group_runner.start(group)
+                return
         for script_id in self._hotkey_scripts(hotkey):
-            if self._scripts[script_id]["status"] == "starting":
+            if (self._scripts[script_id]["status"] == "starting"
+                    or self._group_runner.pending_script(script_id)):
                 continue
             spec = self._scripts[script_id]["spec"]
             label = spec.label or f"#{script_id}"
@@ -872,7 +982,7 @@ class ScriptPanel(QGroupBox):
             self._log(f"{datetime.now().strftime('%H:%M:%S')} " + self.translations[
                 "scripts.hotkey_pressed"].format(hotkey=hotkey, label=label))
             self._set_status(script_id, "running")
-            self._hotkey_runs[script_id] = label
+            self._hotkey_runs[script_id] = (label, spec.overlay_result, spec.overlay_duration_ms)
             self._worker.run_now(script_id)
 
     # ------------------------------------------------------------------
@@ -905,6 +1015,7 @@ class ScriptPanel(QGroupBox):
             return
         if state["saved_id"] is not None:
             self._store(self._repository.delete_script, state["saved_id"])
+            self._groups = self._store(self._repository.list_groups, self._process_id) or []
         if self._worker is not None and state["status"] != "failed":
             self._worker.remove_script(script_id)
         self._drop_row(script_id)
@@ -936,7 +1047,7 @@ class ScriptPanel(QGroupBox):
         if worker is not self._worker or script_id not in self._scripts:
             return
         message = message.splitlines()[0] if message else message
-        self._report_hotkey_run(script_id, error=message or True)
+        self._report_hotkey_run(script_id, {"error": message or True})
         self._set_status(script_id, "failed", message)
         self.status_label.setText(self.translations["scripts.failed"].format(message=message))
 
@@ -977,7 +1088,8 @@ class ScriptPanel(QGroupBox):
             state["last"] = run.get("result") or "—"
             if run.get("result"):
                 self._log(f"{time} {label}: = {run['result']}", run.get("target"), label)
-        self._report_hotkey_run(script_id, run.get("result"), error)
+        if run.get("groupRequest") is None:
+            self._report_hotkey_run(script_id, run)
         self._show(script_id)
         if state["status"] == "running":
             self._set_status(script_id, "active" if state["spec"].enabled else "paused")
@@ -989,17 +1101,19 @@ class ScriptPanel(QGroupBox):
         key = "scripts.hotkey_resumed" if enabled else "scripts.hotkey_paused"
         self._log(f"{datetime.now().strftime('%H:%M:%S')} "
                   + self.translations[key].format(hotkey=hotkey, label=label))
-        hotkeys.report_toggle(label, enabled)
+        hotkeys.report_toggle(label, enabled, duration_ms=spec.overlay_duration_ms)
 
-    def _report_hotkey_run(self, script_id, result=None, error=None):
-        label = self._hotkey_runs.pop(script_id, None)
-        if label is not None:
-            hotkeys.report_run(label, result, error)
+    def _report_hotkey_run(self, script_id, run):
+        pending = self._hotkey_runs.pop(script_id, None)
+        if pending is not None:
+            label, overlay_result, duration_ms = pending
+            hotkeys.report_run(label, run, overlay_result=overlay_result, duration_ms=duration_ms)
 
     def _on_worker_failed(self, worker, message):
         if worker is not self._worker:
             return
         self._worker = None
+        self._stop_groups()
         for script_id in list(self._scripts):
             self._set_status(script_id, "failed", message)
         self.status_label.setText(self.translations["scripts.worker_failed"].format(
@@ -1016,6 +1130,7 @@ class ScriptPanel(QGroupBox):
         if worker is not self._worker:
             return
         self._worker = None
+        self._stop_groups()
         tooltip = self.translations["scripts.disconnected_tooltip"]
         for script_id, state in self._scripts.items():
             if state["status"] != "failed":

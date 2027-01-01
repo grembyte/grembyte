@@ -16,6 +16,9 @@ from dataclasses import dataclass, field
 
 BOOL, INT, CHOICE = "bool", "int", "choice"
 
+# Scripts can override this individually. Groups and previews keep the default.
+DEFAULT_OVERLAY_MS = 1800
+
 
 @dataclass(frozen=True)
 class Setting:

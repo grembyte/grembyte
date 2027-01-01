@@ -62,6 +62,11 @@ def test_the_dialog_builds_a_script_and_rejects_busy_loops(qt_app, language):
     assert dialog.spec == ScriptSpec("return 1;", "manual", 0.0, False, "Later")
 
 
+@pytest.mark.parametrize("duration", [None, "bad value", 0, -1, 10**12])
+def test_invalid_overlay_times_default_to_the_original_duration(duration):
+    assert ScriptSpec("return 1;", overlay_duration_ms=duration).overlay_duration_ms == 1800
+
+
 def test_manual_and_repeating_scripts_keep_a_hotkey(qt_app):
     # pylint: disable=import-outside-toplevel,unused-argument,protected-access
     from PySide6.QtGui import QKeySequence  # pylint: disable=import-error,no-name-in-module
@@ -112,7 +117,7 @@ def test_the_panel_runs_manual_scripts_by_their_hotkeys(qt_app, monkeypatch):
     played = []
     monkeypatch.setattr(sounds, "play", played.append)
     shown = []
-    monkeypatch.setattr(kde, "show_osd", lambda text, position: shown.append((text, position)))
+    monkeypatch.setattr(kde, "show_osd", lambda *args: shown.append(args))
     monkeypatch.setattr(scripts, "ScriptWorker", _FakeScriptWorker)
     monkeypatch.setattr(scripts, "open_reader", lambda: keyboard)
     panel = scripts.ScriptPanel(load_translations("en"))
@@ -138,22 +143,22 @@ def test_the_panel_runs_manual_scripts_by_their_hotkeys(qt_app, monkeypatch):
         assert not shown
         worker.script_ran.emit(gold, {"result": "true", "error": None})
         assert played == [sounds.ON]
-        assert shown == [("Gold – Enabled", "plasma")]
+        assert shown == [("Gold – Enabled", "plasma", 1800)]
         worker.script_ran.emit(gold, {"result": "1", "error": None})
         assert played == [sounds.ON]
-        assert shown == [("Gold – Enabled", "plasma")]
+        assert shown == [("Gold – Enabled", "plasma", 1800)]
         keyboard.down = set()
         panel._hotkeys.poll()
         keyboard.down = {"ctrl", "G"}
         panel._hotkeys.poll()
         worker.script_failed.emit(gold, "ReferenceError: x")
         assert played == [sounds.ON, sounds.ERROR]
-        assert shown[-1] == ("Gold – Failed", "plasma")
+        assert shown[-1] == ("Gold – Failed", "plasma", 1800)
 
         # A repeating script's hotkey pauses it and resumes it, with the
         # sounds of switching off and on; listened for while it is paused
         heal = panel.add_script(ScriptSpec("return 3;", "repeat", 10, label="Heal",
-                                           hotkey="F8"))
+                                           hotkey="F8", overlay_duration_ms=3100))
         worker.script_added.emit(heal)
         for down, enabled, sound in ((True, False, sounds.OFF), (False, True, sounds.ON)):
             keyboard.down = set()
@@ -165,7 +170,7 @@ def test_the_panel_runs_manual_scripts_by_their_hotkeys(qt_app, monkeypatch):
             assert played[-1] == sound
         assert "F8: \"Heal\" paused" in panel.log_view.toPlainText()
         assert "F8: \"Heal\" resumed" in panel.log_view.toPlainText()
-        assert shown[2:] == [("Heal – Paused", "plasma"), ("Heal – Resumed", "plasma")]
+        assert shown[2:] == [("Heal – Paused", "plasma", 3100), ("Heal – Resumed", "plasma", 3100)]
         # Never run by it
         assert ("run", heal, None) not in worker.requests
 
@@ -325,6 +330,7 @@ class _FakeScriptWorker:
             script_removed = Signal(int)
             script_failed = Signal(int, str)
             script_ran = Signal(int, object)
+            group_step_finished = Signal(int, object)
             lookups_learned = Signal(int, object)
             worker_failed = Signal(str)
             inspected = Signal(int, object)
@@ -361,6 +367,7 @@ class _FakeScriptWorker:
         self.script_removed = self.signals.script_removed
         self.script_failed = self.signals.script_failed
         self.script_ran = self.signals.script_ran
+        self.group_step_finished = self.signals.group_step_finished
         self.lookups_learned = self.signals.lookups_learned
         self.worker_failed = self.signals.worker_failed
         self.inspected = self.signals.inspected
@@ -587,7 +594,7 @@ def test_scripts_show_disconnected_when_their_session_ends(qt_app, monkeypatch):
         worker = panel._worker
         worker.script_added.emit(running)
         worker.script_added.emit(paused)
-        assert panel.table.item(0, 2).text() == "Aktiv"
+        assert panel.table.cellWidget(0, 2).isChecked()
 
         # The session is ended in the sessions window: the worker just finishes.
         worker.finished.emit()
@@ -621,6 +628,7 @@ def test_the_panel_keeps_what_a_script_looked_up(qt_app, monkeypatch):
     stored = []
     repository = SimpleNamespace(
         list_scripts=lambda _process_id: [],
+        list_groups=lambda _process_id: [],
         add_script=lambda _process_id, **fields: stored.append(("add", fields)) or 7,
         update_script=lambda row_id, **fields: stored.append((row_id, fields)))
     panel = scripts.ScriptPanel(load_translations("en"), repository=repository)

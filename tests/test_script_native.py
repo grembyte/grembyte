@@ -120,6 +120,7 @@ def test_native_script_runs_on_the_main_thread_and_finds_code_by_bytes(tmp_path,
         # glfwPollEvents on the main thread, not SDL_PollEvent on the other
         assert run["gameThread"] == {"name": "glfwPollEvents", "thread": target.pid,
                                      "main": True}
+        assert run["resultIsString"]
         result = json.loads(json.loads(run["result"]))
         assert result["thread"] == target.pid
         assert result["module"] == "game"
@@ -141,6 +142,46 @@ def test_native_script_runs_on_the_main_thread_and_finds_code_by_bytes(tmp_path,
     finally:
         worker.requestInterruption()
         worker.wait(5000)
+        target.close()
+
+
+@requires_target
+def test_manual_hotkey_shows_the_returned_string_and_keeps_the_log(tmp_path, qt_app, monkeypatch):
+    # pylint: disable=import-outside-toplevel,protected-access
+    from grembyte.core import sounds
+    from grembyte.platform import kde
+    from grembyte.ui.localization import load_translations
+    from grembyte.ui.widgets import scripts
+    from tests.test_hotkeys import FakeKeyboard
+
+    shown = []
+    monkeypatch.setattr(scripts, "open_reader", FakeKeyboard)
+    monkeypatch.setattr(sounds, "play", lambda _sound: None)
+    monkeypatch.setattr(kde, "show_osd", lambda text, _position, ms: shown.append((text, ms)))
+    panel = scripts.ScriptPanel(load_translations("en"))
+    target = _Target(_build(tmp_path))
+    try:
+        panel.set_process(target.pid)
+        # Both values have the same log representation. Only the first is a string.
+        source = r"""
+const progress = "Shocks 7/10\nResonances 3/5";
+if (ctx.state.checked) return [JSON.stringify(progress)];
+ctx.state.checked = true;
+return progress;
+"""
+        script_id = panel.add_script(ScriptSpec(source, label="Progress", hotkey="F9",
+                                                 overlay_result=True, overlay_duration_ms=4600))
+        _wait_for(qt_app, lambda: panel._scripts[script_id]["status"] == "active")
+        panel._on_hotkey("F9")
+        _wait_for(qt_app, lambda: shown)
+        assert shown == [("Progress – Shocks 7/10 Resonances 3/5", 4600)]
+        panel._on_hotkey("F9")
+        _wait_for(qt_app, lambda: len(shown) == 2)
+        assert shown[-1] == ("Progress – Completed", 4600)
+        assert panel.log_view.toPlainText().count(r'"Shocks 7/10\nResonances 3/5"') == 2
+    finally:
+        panel.shutdown()
+        panel.deleteLater()
         target.close()
 
 
@@ -280,6 +321,49 @@ return JSON.stringify({ first, bytes, last: page.readS32() });
     finally:
         if session is not None:
             session.detach()
+        worker.requestInterruption()
+        worker.wait(5000)
+        target.close()
+
+
+@requires_target
+def test_group_waits_for_each_game_thread_result_and_keeps_defaults(tmp_path, qt_app, monkeypatch):
+    from grembyte.core import hotkeys
+    from grembyte.core.script_groups import GroupRunner, ScriptGroup
+    from grembyte.features.scripts import ScriptParam, ScriptWorker
+
+    target = _Target(_build(tmp_path))
+    worker = ScriptWorker(target.pid)
+    runs, failed, reports, changes = [], [], [], []
+    worker.script_ran.connect(lambda _id, run: runs.append(run))
+    worker.script_failed.connect(lambda _id, message: failed.append(message))
+    worker.worker_failed.connect(failed.append)
+    monkeypatch.setattr(hotkeys, "report_group", lambda *args: reports.append(args))
+    scripts = {}
+    runner = GroupRunner(worker, scripts.get, lambda *args: changes.append(args),
+                         lambda *_args, **_params: None)
+    try:
+        worker.start()
+        specs = [
+            ScriptSpec("return ctx.args.amount;", params=(ScriptParam("amount", "Amount",
+                                                                      "number", "17"),)),
+            ScriptSpec("throw Error('step failed');", "once", 600, enabled=False),
+            ScriptSpec("return 99;", "repeat", 60, enabled=False),
+            ScriptSpec("return 42;"),
+        ]
+        for saved_id, spec in enumerate(specs):
+            scripts[saved_id] = (worker.add_script(spec), spec)
+        runner.start(ScriptGroup("Group", ((0, "run"), (1, "run"), (2, "enable"), (3, "run")),
+                                 id=1))
+        _wait_for(qt_app, lambda: reports or failed, timeout=10)
+        assert not failed
+        assert reports == [("Group", 3, 4)]
+        assert changes == [(scripts[2][0], True)]
+        assert [run["result"] for run in runs] == ["17", "", "42"]
+        assert not any(run.get("resultIsString") for run in runs)
+        assert "step failed" in runs[1]["error"]
+        assert len({run["groupRequest"] for run in runs}) == 3
+    finally:
         worker.requestInterruption()
         worker.wait(5000)
         target.close()

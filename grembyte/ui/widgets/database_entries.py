@@ -156,10 +156,14 @@ class DeleteEntriesDialog(QDialog):
             if column == KIND_COLUMNS["addresses"] and checked:
                 # Pointer scans belong to their addresses.
                 self._set_checked(row, KIND_COLUMNS["pointer_scans"], True)
+            if column == KIND_COLUMNS["scripts"] and checked:
+                self._set_checked(row, KIND_COLUMNS["script_groups"], True)
             if not checked:
                 self._set_checked(row, PROCESS_COLUMN, False)
                 if column == KIND_COLUMNS["pointer_scans"]:
                     self._set_checked(row, KIND_COLUMNS["addresses"], False)
+                if column == KIND_COLUMNS["script_groups"]:
+                    self._set_checked(row, KIND_COLUMNS["scripts"], False)
         self._sync_row_box(row)
         self._updating = False
         self._update_summary()

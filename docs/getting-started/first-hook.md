@@ -67,10 +67,12 @@ The hook appears in the **Hooks** tab. Every click on **Gold +100** now brings 1
 <figure markdown="span">
   ![Hooks tab](../assets/screenshots/hooks-tab-dark.webp#only-dark)
   ![Hooks tab](../assets/screenshots/hooks-tab-light.webp#only-light)
-  <figcaption>Active hooks with their template, target and last call.</figcaption>
+  <figcaption>The gold and experience hooks are active. The mana hook is paused.</figcaption>
 </figure>
 
-In the **Hooks** tab hooks can be edited, paused, debugged and removed. When a hook is removed, when you select another process and when Grembyte exits, the original bytes of the game are restored.
+Click the switch in the **Status** column of the gold hook to pause it. **Gold +100** now adds 100 gold again. Click the switch a second time to resume the hook.
+
+You can also edit, debug and remove hooks in the **Hooks** tab. When a hook is removed, when you select another process and when Grembyte exits, the original bytes of the game are restored.
 
 ## 5. Make it last
 

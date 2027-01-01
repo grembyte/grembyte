@@ -1,4 +1,4 @@
-"""Hotkey messages on KDE Plasma, in its OSD or at a chosen screen edge."""
+"""Hotkey messages on KDE Plasma, with per-script timing and custom positions."""
 
 import json
 import os
@@ -6,8 +6,10 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import (  # pylint: disable=import-error,no-name-in-module
-    QCoreApplication, QProcess, QTimer,
+    QCoreApplication, QProcess, QThread, QTimer,
 )
+
+from grembyte.core.settings import DEFAULT_OVERLAY_MS
 
 
 def is_plasma():
@@ -17,25 +19,34 @@ def is_plasma():
         "KDE" in desktops or os.environ.get("KDE_FULL_SESSION") == "true")
 
 
-def show_osd(text, position="plasma"):
-    """Keep the native OSD by default. Plasma's showText takes no position."""
+def show_osd(text, position="plasma", duration_ms=DEFAULT_OVERLAY_MS):
+    """Keep Plasma's showText for the defaults. It accepts neither position nor duration."""
     if not is_plasma():
         return
     app = QCoreApplication.instance()
-    if position == "plasma" or not os.environ.get("DISPLAY") or app is None:
+    if not os.environ.get("DISPLAY") or app is None:
         _plasma_osd(text)
         return
 
     def show():
-        process = app.findChild(_OverlayProcess) or _OverlayProcess(app)
-        process.display(text, position)
+        process = app.findChild(_OverlayProcess)
+        if position == "plasma" and duration_ms == DEFAULT_OVERLAY_MS:
+            if process is not None:
+                process.dismiss()
+            _plasma_osd(text)
+            return
+        location = "middle_center" if position == "plasma" else position
+        (process or _OverlayProcess(app)).display(text, location, duration_ms)
 
     # A worker can report the result from a different thread.
-    QTimer.singleShot(0, app, show)
+    if QThread.currentThread() == app.thread():
+        show()
+    else:
+        QTimer.singleShot(0, app, show)
 
 
 class _OverlayProcess(QProcess):
-    """One X11 helper per GUI or CLI, started only for a custom position.
+    """One X11 helper per GUI or CLI, started for a custom position or duration.
 
     Qt selects the window system at startup. The GUI may be using Wayland,
     and the CLI has no GUI at all. The helper uses the same X display as
@@ -51,11 +62,17 @@ class _OverlayProcess(QProcess):
         self.errorOccurred.connect(self._fallback)
         self.finished.connect(self._fallback)
 
-    def display(self, text, position):
+    def display(self, text, position, duration_ms):
         self._pending = text
         if self.state() == QProcess.ProcessState.NotRunning:
             self.start(sys.executable, ["-m", "grembyte.ui.hotkey_overlay"])
-        self.write((json.dumps([text, position]) + "\n").encode())
+        self.write((json.dumps([text, position, duration_ms]) + "\n").encode())
+
+    def dismiss(self):
+        """Clear a long-running custom overlay when the next hotkey uses Plasma."""
+        self._pending = None
+        if self.state() != QProcess.ProcessState.NotRunning:
+            self.write(b"null\n")
 
     def _shown(self):
         self.readAllStandardOutput()

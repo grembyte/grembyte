@@ -278,12 +278,16 @@ def test_toolbar_name_has_the_logo_colour():
         assert title[:title.index("}")].count(colors["brand"]) == 1
 
 
-def test_check_boxes_use_theme_colors(tmp_path):
+def test_check_boxes_and_radio_buttons_use_theme_colors(tmp_path):
     manager = ThemeManager(settings=MemorySettings(), user_theme_dir="/tmp/no-grembyte-themes")
     colors = manager.load_theme("Github-Light")["colors"]
 
     stylesheet = build_stylesheet(colors, indicator_dir=tmp_path)
 
+    radio = stylesheet.split("QRadioButton::indicator {", 1)[1]
+    assert colors["muted"] in radio.split("}", 1)[0]
+    checked = radio.split("QRadioButton::indicator:checked {")[-1]
+    assert colors["accent"] in checked.split("}", 1)[0]
     assert "__" not in stylesheet.replace("__MONO__", "")
     check = tmp_path / "check-ffffff.svg"
     assert f"image: url({check.as_posix()})" in stylesheet
