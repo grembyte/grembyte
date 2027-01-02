@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
 
 from grembyte.db.base import Base
@@ -27,6 +27,7 @@ class GameNote(Base):  # pylint: disable=too-few-public-methods
     )
     title = Column(String, nullable=False, default="")
     body = Column(Text, nullable=False, default="")
+    roadmap_categories = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=_now)
     updated_at = Column(DateTime, default=_now, onupdate=_now)
 

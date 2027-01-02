@@ -14,6 +14,7 @@ from PySide6.QtGui import (  # pylint: disable=import-error,no-name-in-module
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
+    QTextDocument,
     QTextFormat,
     QTextFrameFormat,
     QTextLength,
@@ -21,7 +22,8 @@ from PySide6.QtGui import (  # pylint: disable=import-error,no-name-in-module
 )
 from PySide6.QtWidgets import QTextBrowser  # pylint: disable=import-error,no-name-in-module
 
-from grembyte.ui.widgets.code_editor import closes_fence, fence_opening, highlight_code
+from grembyte.core.markdown import closes_fence, fence_opening
+from grembyte.ui.widgets.code_editor import highlight_code
 from grembyte.ui.widgets.icons import parse_color, theme_color
 
 _COLOR_KEYS = ("muted", "accent", "border", "border_subtle", "surface", "alternate",
@@ -137,6 +139,21 @@ def _style_table(table, colors):
             cell_format = cell.format()
             cell_format.setBackground(background)
             cell.setFormat(cell_format)
+
+
+def inline_markdown(text, colors):
+    """Render a task label with the same link and inline code colours as the preview."""
+    document = QTextDocument()
+    dialect = QTextDocument.MarkdownFeature
+    document.setMarkdown(text, dialect.MarkdownDialectGitHub | dialect.MarkdownNoHTML)
+    palette = {key: parse_color(colors[key]) for key in ("code_string", "surface", "accent")}
+    block = document.begin()
+    while block.isValid():
+        _style_inline(document, block, palette)
+        block = block.next()
+    cursor = QTextCursor(document)
+    cursor.select(QTextCursor.SelectionType.Document)
+    return document.toPlainText(), cursor.selection().toHtml()
 
 
 def _frame_code(document, start, end, indent, colors):

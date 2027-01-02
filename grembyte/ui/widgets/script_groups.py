@@ -15,18 +15,21 @@ from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-modul
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 from sqlalchemy.exc import SQLAlchemyError
 
 from grembyte.core import hotkeys, messages
-from grembyte.core.script_groups import ACTIONS, ScriptGroup
+from grembyte.core.script_groups import ACTIONS, OVERLAY_MODES, ScriptGroup
 from grembyte.ui.widgets.code_explorer import BoundedComboBox
 from grembyte.ui.widgets.dialog_buttons import dialog_button_row
 from grembyte.ui.widgets.icons import set_button_icon, theme_color
 from grembyte.ui.widgets.labels import WrappedLabel
+from grembyte.ui.widgets.spin_boxes import overlay_duration_box
 from grembyte.ui.widgets.table import resizable_columns, set_row_height
 
 
@@ -69,8 +72,13 @@ class GroupEditor(QDialog):
         self.group_id = group.id if group else None
         self.group = None
         self.setWindowTitle(t["scripts.group_edit" if group else "scripts.group_new"])
-        self.resize(600, 435)
-        layout = QVBoxLayout(self)
+        self.resize(600, 485)
+        outer = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs)
+        steps = QWidget()
+        self.tabs.addTab(steps, t["scripts.group_steps"])
+        layout = QVBoxLayout(steps)
         form = QFormLayout()
         self.name = QLineEdit(group.name if group else "")
         form.addRow(t["scripts.param_name"], self.name)
@@ -101,10 +109,22 @@ class GroupEditor(QDialog):
         self.keep_going = QCheckBox(t["scripts.group_continue"])
         self.keep_going.setChecked(group.continue_on_error if group else True)
         layout.addWidget(self.keep_going)
+        overlay = QWidget()
+        self.tabs.addTab(overlay, t["scripts.overlay"])
+        controls = QFormLayout(overlay)
+        controls.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        self.overlay_mode = QComboBox()
+        for mode in OVERLAY_MODES:
+            self.overlay_mode.addItem(t[f"scripts.group_overlay_{mode}"], mode)
+        self.overlay_mode.setCurrentIndex(OVERLAY_MODES.index(group.overlay_mode) if group else 0)
+        controls.addRow(t["scripts.group_overlay_content"], self.overlay_mode)
+        self.overlay_duration = overlay_duration_box(t, group)
+        controls.addRow(t["scripts.overlay_duration"], self.overlay_duration)
+        controls.addRow(WrappedLabel(t["scripts.group_overlay_help"]))
         self.error = WrappedLabel("")
         self.error.setStyleSheet(f"color:{theme_color('danger')};")
-        layout.addWidget(self.error)
-        layout.addLayout(dialog_button_row(t, "button.save", self._save, self.reject))
+        outer.addWidget(self.error)
+        outer.addLayout(dialog_button_row(t, "button.save", self._save, self.reject))
         self._show_steps(group.steps if group else (), 0)
 
     def _steps(self):
@@ -199,7 +219,9 @@ class GroupEditor(QDialog):
         elif any(script_id not in self.scripts for script_id, _ in steps):
             self.error.setText(t["scripts.group_unavailable"])
         else:
-            self.group = ScriptGroup(name, steps, key, self.keep_going.isChecked(), self.group_id)
+            self.group = ScriptGroup(name, steps, key, self.keep_going.isChecked(), self.group_id,
+                                     self.overlay_mode.currentData(),
+                                     round(self.overlay_duration.value() * 1000))
             self.accept()
 
 

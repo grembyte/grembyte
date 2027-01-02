@@ -19,7 +19,7 @@ def is_plasma():
         "KDE" in desktops or os.environ.get("KDE_FULL_SESSION") == "true")
 
 
-def show_osd(text, position="plasma", duration_ms=DEFAULT_OVERLAY_MS):
+def show_osd(text, position="plasma", duration_ms=DEFAULT_OVERLAY_MS, tone=None):
     """Keep Plasma's showText for the defaults. It accepts neither position nor duration."""
     if not is_plasma():
         return
@@ -30,13 +30,13 @@ def show_osd(text, position="plasma", duration_ms=DEFAULT_OVERLAY_MS):
 
     def show():
         process = app.findChild(_OverlayProcess)
-        if position == "plasma" and duration_ms == DEFAULT_OVERLAY_MS:
+        if position == "plasma" and duration_ms == DEFAULT_OVERLAY_MS and "\n" not in text:
             if process is not None:
                 process.dismiss()
             _plasma_osd(text)
             return
         location = "middle_center" if position == "plasma" else position
-        (process or _OverlayProcess(app)).display(text, location, duration_ms)
+        (process or _OverlayProcess(app)).display(text, location, duration_ms, tone)
 
     # A worker can report the result from a different thread.
     if QThread.currentThread() == app.thread():
@@ -62,11 +62,14 @@ class _OverlayProcess(QProcess):
         self.errorOccurred.connect(self._fallback)
         self.finished.connect(self._fallback)
 
-    def display(self, text, position, duration_ms):
+    def display(self, text, position, duration_ms, tone=None):
         self._pending = text
         if self.state() == QProcess.ProcessState.NotRunning:
             self.start(sys.executable, ["-m", "grembyte.ui.hotkey_overlay"])
-        self.write((json.dumps([text, position, duration_ms]) + "\n").encode())
+        message = [text, position, duration_ms]
+        if tone:
+            message.append(tone)
+        self.write((json.dumps(message) + "\n").encode())
 
     def dismiss(self):
         """Clear a long-running custom overlay when the next hotkey uses Plasma."""

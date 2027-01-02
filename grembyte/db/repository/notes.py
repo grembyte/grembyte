@@ -1,12 +1,12 @@
 """Persistence of the notes the user keeps per saved process (see GameNote)."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from sqlalchemy import select
 
-from grembyte.core.achievement_roadmap import ROADMAP_TITLE
+from grembyte.core.achievement_roadmap import ROADMAP_TITLE, categories
 from grembyte.db.engine import SESSION_LOCAL
 from grembyte.db.models import GameNote
 
@@ -27,10 +27,12 @@ class Note:
     title: str
     body: str
     updated_at: datetime | None = None
+    roadmap_categories: dict = field(default_factory=dict)
 
 
 def _note(record):
-    return Note(record.id, record.title, record.body, record.updated_at)
+    return Note(record.id, record.title, record.body, record.updated_at,
+                categories(record.roadmap_categories))
 
 
 def _process_notes(process_id):
@@ -96,7 +98,7 @@ class NoteRepository:
         """Save the oldest regular note without changing the roadmap."""
         return self.save_notes(process_id, body=body)
 
-    def save_notes(self, process_id, body=None, roadmap=None):
+    def save_notes(self, process_id, body=None, roadmap=None, roadmap_categories=None):
         """Save both notes atomically. None leaves the corresponding note alone."""
         with self._sessions() as session:
             regular, checklist = _separate(session.scalars(_process_notes(process_id)).all())
@@ -105,7 +107,9 @@ class NoteRepository:
                 # Keep an empty first note if another regular note would take its place.
                 record = _save_note(session, process_id, record, "", body, keep=len(regular) > 1)
             if roadmap is not None:
-                _save_note(session, process_id, checklist, ROADMAP_TITLE, roadmap)
+                checklist = _save_note(session, process_id, checklist, ROADMAP_TITLE, roadmap)
+            if checklist is not None and roadmap_categories is not None:
+                checklist.roadmap_categories = categories(roadmap_categories) or None
             session.commit()
             return _note(record) if record is not None else None
 

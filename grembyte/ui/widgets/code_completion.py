@@ -89,6 +89,7 @@ SCRIPT_CONTEXT = _group("ctx", (
     _value("args"),
     _value("lang"),
     _method("log", "...items"),
+    _method("reportState", "enabled"),
     _value("state"),
     _value("runs"),
     _value("scriptId"),

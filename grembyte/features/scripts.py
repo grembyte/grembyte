@@ -122,8 +122,6 @@ MODES = ("once", "repeat", "manual")
 HOTKEY_MODES = ("manual", "repeat")
 # A repeating script runs at most this often
 MIN_REPEAT_SECONDS = 0.1
-MIN_OVERLAY_MS = 100
-MAX_OVERLAY_MS = 60_000
 # What a parameter's value is
 PARAM_KINDS = ("text", "number", "bool", "choice")
 _PARAM_NAME = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
@@ -298,10 +296,7 @@ class ScriptSpec:
         if self.mode == "repeat" and self.seconds < MIN_REPEAT_SECONDS:
             raise messages.LocalizedValueError("error.scripts.repeat_minimum",
                                               seconds=MIN_REPEAT_SECONDS)
-        # A bad duration from an import must not prevent the script from running.
-        if (not isinstance(self.overlay_duration_ms, int)
-                or not MIN_OVERLAY_MS <= self.overlay_duration_ms <= MAX_OVERLAY_MS):
-            self.overlay_duration_ms = settings.DEFAULT_OVERLAY_MS
+        self.overlay_duration_ms = settings.overlay_duration(self.overlay_duration_ms)
         self.params = tuple(self.params)
         self.lookups = tuple(tuple(lookup) for lookup in self.lookups)
         self.hotkey = (hotkeys.normalized(self.hotkey) if self.mode in HOTKEY_MODES else "")
@@ -365,7 +360,7 @@ class ScriptWorker(QThread):
     script_failed = Signal(int, str)
     # script id, {time, runs, result, resultIsString?, target?, logs, error}
     script_ran = Signal(int, object)
-    # Request id and error or None. Scheduled runs never complete a group step.
+    # Request id and run payload (or just error / enabled for a schedule change).
     group_step_finished = Signal(int, object)
     # script id, all its lookups (lists) after a run added some (see ScriptSpec.lookups)
     lookups_learned = Signal(int, object)
@@ -715,9 +710,10 @@ class ScriptWorker(QThread):
                 request, update = argument
                 if update is not None:
                     api.update_script(script_id, update.to_agent(script_id))
-                    self.group_step_finished.emit(request, None)
+                    self.group_step_finished.emit(request, {"enabled": update.enabled})
                 elif not api.run_script_now(script_id, None, request):
-                    self.group_step_finished.emit(request, messages.text("scripts.group_busy"))
+                    error = messages.text("scripts.group_busy")
+                    self.group_step_finished.emit(request, {"error": error})
             elif action == "timings":
                 api.set_script_timings(argument)
             elif action == "static_names":
@@ -735,7 +731,7 @@ class ScriptWorker(QThread):
                 return
         except frida.RPCException as error:
             if action == "group":
-                self.group_step_finished.emit(argument[0], messages.describe(error))
+                self.group_step_finished.emit(argument[0], {"error": messages.describe(error)})
             else:
                 self.script_failed.emit(script_id, messages.describe(error))
 
@@ -792,7 +788,7 @@ class ScriptWorker(QThread):
             if isinstance(payload.get("lookups"), list):
                 self.lookups_learned.emit(payload.get("scriptId", 0), payload["lookups"])
             if payload.get("groupRequest") is not None:
-                self.group_step_finished.emit(payload["groupRequest"], payload.get("error"))
+                self.group_step_finished.emit(payload["groupRequest"], payload)
         elif kind == "unreal-offsets":
             _store_offsets(payload)
 

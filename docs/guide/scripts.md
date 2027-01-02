@@ -36,11 +36,29 @@ Use **Groups …** to run several saved scripts with one hotkey. For example, af
 
 Use **Enable** if you want to press the same key after every load. **Run once** executes the script's own code each time, so a script that toggles a value itself may turn it off on the next press.
 
-Grembyte waits for each step to finish before starting the next one. Pressing the hotkey again while the group is running has no effect. If a script is already running when its **Run once** step comes up, that step fails. The log shows the individual results. The [sound and KDE overlay](settings.md) give one summary for the group, for example **After loading – 2/2 successful**.
+Grembyte waits for each step to finish before starting the next one. Pressing the hotkey again while the group is running has no effect. If a script is already running when its **Run once** step comes up, that step fails. The log shows the individual results. The [sound and KDE overlay](settings.md) give feedback once, at the end of the group.
 
 Groups use the original scripts. You can edit a script once, use it in several groups and keep its own hotkey. Removing a group keeps its scripts. Deleting a script removes its steps from all groups and deletes groups left empty. Groups are [saved and exported](data.md) with the game and their hotkeys also work with [grembyte-cli](launch-option.md).
 
 Scripts reach game objects and methods through the engine adapters of [Unity and Unreal games](../engines/index.md). In a game without an adapter – a native game with an engine of its own – they work on machine code instead: see [Scripts in native games](#scripts-in-native-games).
+
+### Group overlay
+
+Open **Scripts → Groups …**, edit a group and select **Overlay**. Choose what to see in the game and set **Display duration** from 0.1 to 60 seconds. Each group has its own settings, also used by `grembyte-cli`.
+
+| Content | What appears after the last step |
+| --- | --- |
+| **Summary** (default) | **After loading – 2/2 successful** counts calls that finished without an error. A script can succeed without changing anything. |
+| **Switch state** | **Boost – Enabled** or **Boost – Disabled** when all steps agree. **Partially enabled** gives both counts. **Incomplete status** lists the available counts, including unknown states, failures and skipped steps. |
+| **Individual results** | The summary followed by one line per attempted step with its name and result or status. Long lines are shortened. The log keeps the full results. |
+
+For **Switch state**, a script can return `true` for enabled or `false` for disabled. To keep a separate result such as a counter or a value change, call [`ctx.reportState(enabled)`](../reference/script-context.md) once you have confirmed the state and return your text as usual. A script that returns early without confirming a state counts as unknown. Each group run starts with a fresh count. **Enable**, **Disable** and **Toggle** report whether the repeating script is scheduled to run.
+
+<figure markdown="span">
+  ![Group overlay with Switch state selected](../assets/screenshots/script-group-overlay-dark.webp#only-dark){ width="600" }
+  ![Group overlay with Switch state selected](../assets/screenshots/script-group-overlay-light.webp#only-light){ width="600" }
+  <figcaption>Switch state shows the group result for 3.5 seconds.</figcaption>
+</figure>
 
 ## The script editor
 
@@ -112,11 +130,11 @@ On KDE Plasma, pressing a manual script's hotkey briefly shows its name and stat
 
 Set **Display duration** to give yourself more time to read a result. The default is **1.8 seconds** for new and existing scripts. Choose between 0.1 and 60 seconds in steps of 0.1 seconds. The duration is saved with the script and also applies to its status, including **Paused** and **Resumed** for a repeating script.
 
-The sound stays the same with either choice. Individual scripts run from **Run now** or on a timer do not trigger the overlay. A [group](#script-groups) shows one summary for all its steps with the default duration.
+The sound stays the same with either choice. Individual scripts run from **Run now** or on a timer do not trigger the overlay. A [group](#group-overlay) has its own display mode and duration.
 
 Under [Settings → General](settings.md), you can turn **KDE overlay for script hotkeys** on or off independently of the sound. Choose an **Overlay position** and click **Preview** to check it before saving.
 
-With **KDE default** and the default duration, Plasma controls how long its own display stays visible. If you change the duration, Grembyte shows a click-through window in the center of the screen with the mouse pointer. The eight edge positions always use this window at the selected edge. It requires X11 or XWayland. If the window cannot start, Plasma shows the message with its own position and timing.
+With **KDE default** and the default duration, Plasma controls how long a single line stays visible. For a different duration or a multi-line group result, Grembyte shows a click-through window in the center of the screen with the mouse pointer. The eight edge positions always use this window at the selected edge. It requires X11 or XWayland. If the window cannot start, Plasma shows the message with its own position and timing.
 
 ## Parameters
 

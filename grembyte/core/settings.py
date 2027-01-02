@@ -16,8 +16,17 @@ from dataclasses import dataclass, field
 
 BOOL, INT, CHOICE = "bool", "int", "choice"
 
-# Scripts can override this individually. Groups and previews keep the default.
+# Scripts and groups can override the default independently.
 DEFAULT_OVERLAY_MS = 1800
+MIN_OVERLAY_MS = 100
+MAX_OVERLAY_MS = 60_000
+
+
+def overlay_duration(value):
+    """Keep scripts and groups usable even with a bad duration in an import."""
+    if isinstance(value, int) and MIN_OVERLAY_MS <= value <= MAX_OVERLAY_MS:
+        return value
+    return DEFAULT_OVERLAY_MS
 
 
 @dataclass(frozen=True)

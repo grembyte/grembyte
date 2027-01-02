@@ -29,7 +29,7 @@ from pathlib import PurePath
 from sqlalchemy import DateTime, delete, func, select
 
 from grembyte.core import hotkeys
-from grembyte.core.achievement_roadmap import ROADMAP_TITLE, merged_roadmap
+from grembyte.core.achievement_roadmap import ROADMAP_TITLE, categories, merged_roadmap
 from grembyte.core.messages import LocalizedError
 from grembyte.core.script_groups import ScriptGroup
 from grembyte.db.engine import SESSION_LOCAL
@@ -526,7 +526,9 @@ def _import_groups(session, process_id, processes, result):
                 steps = tuple((ids[step["script_id"]], step["action"]) for step in row["steps"])
                 key = hotkeys.normalized(row.get("hotkey"))
                 group = ScriptGroup(name, steps, "" if key in taken else key,
-                                    row.get("continue_on_error", True))
+                                    row.get("continue_on_error", True),
+                                    overlay_mode=row.get("overlay_mode", "summary"),
+                                    overlay_duration_ms=row.get("overlay_duration_ms"))
                 store_group(session, process_id, group)
             except (KeyError, AttributeError, TypeError, ValueError):
                 result.skipped["script_groups"] += 1
@@ -552,19 +554,25 @@ def _merge_notes(session, process_id, rows, result):
             continue
         title = row.get("title") or ""
         target = by_title.get(title)
+        labels = categories(row.get("roadmap_categories")) if title == ROADMAP_TITLE else {}
         if target is None:
             if not (row.get("body") or "").strip(BLANK):
                 result.skipped["notes"] += 1
                 continue
-            record = _record(GameNote, row, process_id=process_id, title=title)
+            record = _record(GameNote, row, process_id=process_id, title=title,
+                             roadmap_categories=labels or None)
             session.add(record)
             by_title[title] = record
             result.added["notes"] += 1
             continue
         merge = merged_roadmap if title == ROADMAP_TITLE else merged_text
         text = merge(target.body, row.get("body"))
-        if text is None:
+        add_labels = labels and not target.roadmap_categories
+        if text is None and not add_labels:
             result.skipped["notes"] += 1
         else:
-            target.body = text
+            if text is not None:
+                target.body = text
+            if add_labels:
+                target.roadmap_categories = labels
             result.added["notes"] += 1

@@ -296,6 +296,9 @@ def test_init_db_adds_new_columns_with_defaults(tmp_path):
     connection.execute("CREATE TABLE game_scripts (id INTEGER PRIMARY KEY, "
                        "process_id INTEGER NOT NULL, source TEXT NOT NULL)")
     connection.execute("INSERT INTO game_scripts (process_id, source) VALUES (1, 'return 1;')")
+    connection.execute("CREATE TABLE script_groups (id INTEGER PRIMARY KEY, "
+                       "process_id INTEGER NOT NULL, name TEXT NOT NULL)")
+    connection.execute("INSERT INTO script_groups (process_id, name) VALUES (1, 'Start')")
     connection.commit()
     connection.close()
 
@@ -312,6 +315,9 @@ def test_init_db_adds_new_columns_with_defaults(tmp_path):
     assert connection.execute(
         "SELECT source, overlay_result, overlay_duration_ms FROM game_scripts"
     ).fetchall() == [("return 1;", 0, 1800)]
+    assert connection.execute(
+        "SELECT name, overlay_mode, overlay_duration_ms FROM script_groups"
+    ).fetchall() == [("Start", "summary", 1800)]
     connection.close()
     engine.dispose()
 

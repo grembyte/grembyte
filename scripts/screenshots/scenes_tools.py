@@ -197,7 +197,7 @@ def scripts_tab(studio):
     return window
 
 
-@scene("script-group", size=(600, 435), description="Steps of a script group")
+@scene("script-group", size=(600, 485), description="Steps of a script group")
 def script_group(studio):
     """Run a manual script and resume a repeating one with a single hotkey."""
     # pylint: disable=import-outside-toplevel
@@ -210,6 +210,16 @@ def script_group(studio):
                3: _item_spec()}
     group = ScriptGroup("After loading", ((1, "run"), (2, "enable")), "Ctrl+F1")
     return studio.keep(GroupEditor(studio.translations, scripts, [], group))
+
+
+@scene("script-group-overlay", size=(600, 390), description="Switch state after a group hotkey")
+def script_group_overlay(studio):
+    """Show the overlay controls for a group of toggles."""
+    editor = script_group(studio)
+    editor.overlay_mode.setCurrentIndex(editor.overlay_mode.findData("state"))
+    editor.overlay_duration.setValue(3.5)
+    editor.tabs.setCurrentIndex(1)
+    return editor
 
 
 _EDER_SOURCE = """\
@@ -927,14 +937,14 @@ _NOTES = """## Gold
 
 
 _ROADMAP = """## Chapter 1 · The village
-- [x] Setting out – Leave the village.
-- [x] Well equipped – Buy a weapon.
-- [ ] A good start – Collect 500 gold.
+- [x] **A01 · Setting out** – Leave the village.
+- [x] **C01** Pick up the coin beside the gate.
+- [ ] **A02 · A good start** – Collect 500 gold.
 
 ## Chapter 2 · The mines
-- [ ] A way in – Find the key to the abandoned mine.
-- [ ] Treasure hunter – Open all five chests in the mine.
-- [ ] Into the light – Defeat the guardian and return to the village.
+- [ ] **A03 · A way in** – Find the key to the abandoned mine.
+- [ ] **C02** Open all five chests in the mine.
+- [ ] **A04 · Into the light** – Defeat the guardian and return to the village.
 """
 
 
@@ -947,12 +957,13 @@ class _NoteRepository:
         from grembyte.db.repository.notes import Note
 
         self.note = Note(1, "", _NOTES)
-        self.roadmap = Note(2, ROADMAP_TITLE, _ROADMAP)
+        self.roadmap = Note(2, ROADMAP_TITLE, _ROADMAP,
+                            roadmap_categories={"A": "Achievements", "C": "Collectibles"})
 
     def window_notes(self, _process_id):
         return self.note, self.roadmap
 
-    def save_notes(self, _process_id, body=None, roadmap=None):
+    def save_notes(self, _process_id, body=None, roadmap=None, roadmap_categories=None):
         return self.note
 
 

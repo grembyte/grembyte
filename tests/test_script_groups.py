@@ -172,15 +172,15 @@ def test_group_hotkey_waits_for_each_step_and_reports_once(panel, saved, monkeyp
     assert not panel._hotkey_runs
     assert not any(command == "run" for command, *_ in worker.requests)
     worker.script_ran.emit(second, {"result": "Timer"})
-    worker.group_step_finished.emit(999, None)
+    worker.group_step_finished.emit(999, {})
     assert worker.steps == [(first, None)] and not shown
-    worker.group_step_finished.emit(1, "Expected failure")
+    worker.group_step_finished.emit(1, {"error": "Expected failure"})
     assert worker.steps[1][0] == second and worker.steps[1][1].enabled
     assert not repo.list_scripts(1)[1].enabled
-    worker.group_step_finished.emit(2, None)
+    worker.group_step_finished.emit(2, {})
     assert repo.list_scripts(1)[1].enabled and panel.table.cellWidget(1, 2).isChecked()
     assert worker.steps[-1] == (third, None)
-    worker.group_step_finished.emit(3, None)
+    worker.group_step_finished.emit(3, {})
     assert played == [sounds.ERROR] and shown == [("Start – 2/3 successful", 1800)]
     assert "Expected failure" in panel.log_view.toPlainText()
     # Enable an already active script without restarting its timer.
@@ -188,9 +188,9 @@ def test_group_hotkey_waits_for_each_step_and_reports_once(panel, saved, monkeyp
     assert panel._scripts[first]["spec"].overlay_result
     worker.script_ran.emit(first, {"result": '"Done"', "resultIsString": True, "groupRequest": 4})
     assert len(shown) == 1
-    worker.group_step_finished.emit(4, None)
+    worker.group_step_finished.emit(4, {})
     assert worker.steps[3:] == [(first, None), (third, None)]
-    worker.group_step_finished.emit(5, None)
+    worker.group_step_finished.emit(5, {})
     assert played == [sounds.ERROR, sounds.SUCCESS]
     assert shown[-1] == ("Start – 3/3 successful", 1800)
 
@@ -217,10 +217,10 @@ def test_group_changes_and_hotkeys_are_live_after_saving(panel, saved, monkeypat
         dialog.show()
         dialog.new.click()
         panel._on_hotkey("F5")
-        panel._worker.group_step_finished.emit(1, None)
+        panel._worker.group_step_finished.emit(1, {})
         dialog.edit.click()
         dialog.run.click()
-        panel._worker.group_step_finished.emit(2, None)
+        panel._worker.group_step_finished.emit(2, {})
         dialog.remove.click()
         dialog.accept()
         return QDialog.DialogCode.Accepted
@@ -229,7 +229,8 @@ def test_group_changes_and_hotkeys_are_live_after_saving(panel, saved, monkeypat
     monkeypatch.setattr(GroupDialog, "exec", manage)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
     panel.btn_groups.click()
-    assert reports == [("Battle", 1, 1), ("Battle", 1, 1)]
+    assert [(g.name, steps[0].failed) for g, steps in reports] == [
+        ("Battle", False), ("Battle", False)]
     assert [spec.enabled for _, spec in panel._worker.steps] == [True, False]
     assert panel._groups == repo.list_groups(1) == [group]
     assert "F5" not in panel._hotkeys._hotkeys
@@ -246,7 +247,7 @@ def test_group_step_rejected_by_a_busy_script_does_not_wait_for_a_timer_run(qt_a
     worker.group_step_finished.connect(lambda *args: completed.append(args))
     request = worker.group_step(1)
     worker._execute(SimpleNamespace(run_script_now=lambda *_args: False), *worker._commands.get())
-    assert completed == [(request, messages.text("scripts.group_busy"))]
+    assert completed == [(request, {"error": messages.text("scripts.group_busy")})]
 
 
 def test_dialog_stops_on_error_and_detach_cancels_the_queue(panel, saved, monkeypatch):
@@ -259,13 +260,13 @@ def test_dialog_stops_on_error_and_detach_cancels_the_queue(panel, saved, monkey
     worker = panel._worker
     dialog.run.click()
     assert not dialog.run.isEnabled()
-    worker.group_step_finished.emit(1, "failure")
+    worker.group_step_finished.emit(1, {"error": "failure"})
     assert len(worker.steps) == 1 and dialog.run.isEnabled()
     assert "0/3" in dialog.status.text()
     dialog.close()
     panel._on_hotkey(group.hotkey)
     panel.set_process(None)
-    worker.group_step_finished.emit(2, None)
+    worker.group_step_finished.emit(2, {})
     assert len(worker.steps) == 2 and not panel._groups
 
 
@@ -291,9 +292,77 @@ def test_cli_loads_manual_scripts_with_only_a_group_hotkey(saved, qt_app, monkey
         game.hotkeys.poll()
         assert worker.steps == [(first, None)]
         for request in (1, 2, 3):
-            worker.group_step_finished.emit(request, None)
+            worker.group_step_finished.emit(request, {})
         assert [step[0] for step in worker.steps] == [first, second, third]
         assert game.specs[second].enabled and repo.list_scripts(1)[1].enabled
-        assert reported == [("Start", 3, 3)]
+        [(group, steps)] = reported
+        assert group.name == "Start" and len(steps) == 3 and not any(s.failed for s in steps)
     finally:
         game.stop()
+
+
+def test_group_overlay_editor_and_export(qt_app, saved, sessions):
+    repo, group = saved
+    specs = {row.id: scripts.spec_from_saved(row) for row in repo.list_scripts(1)}
+    dialog = GroupEditor(load_translations("de"), specs, [group], group)
+    dialog.tabs.setCurrentIndex(1)
+    assert dialog.overlay_mode.currentData() == "summary"
+    dialog.overlay_mode.setCurrentIndex(dialog.overlay_mode.findData("state"))
+    dialog.overlay_duration.setValue(3.5)
+    dialog._save()
+    repo.save_group(1, dialog.group)
+    dialog.deleteLater()
+    games = GameExportRepository(sessions)
+    export = games.export_game("Game")
+    games.import_export(export, 2)
+    [copy] = repo.list_groups(2)
+    assert (copy.overlay_mode, copy.overlay_duration_ms) == ("state", 3500)
+    row = export["processes"][0]["script_groups"][0]
+    del row["overlay_mode"], row["overlay_duration_ms"]
+    games.import_export(export, 2, replace=True)
+    [copy] = repo.list_groups(2)
+    assert (copy.overlay_mode, copy.overlay_duration_ms) == ("summary", 1800)
+
+
+def test_group_feedback_uses_only_confirmed_states_of_this_run(panel, saved, monkeypatch):
+    _, group = saved
+    group = replace(group, overlay_mode="state", overlay_duration_ms=3500)
+    shown = []
+    monkeypatch.setattr(kde, "show_osd", lambda *args: shown.append(args))
+    worker = panel._worker
+
+    def run(*replies):
+        panel._group_runner.start(group)
+        for reply in replies:
+            worker.group_step_finished.emit(len(worker.steps), reply)
+        assert not panel._group_runner.busy(group.id)
+        assert len(shown) == 1
+        text, _, duration, color = shown.pop()
+        assert duration == 3500
+        return text, color
+
+    on = {"enabled": True}
+    off = {"enabled": False}
+    assert run(on, on, on) == ("Start – Enabled\n3 of 3 enabled", "success")
+    # Already enabled: the middle step completes without another worker call.
+    assert run(off, on) == ("Start – Partially enabled\n2 on · 1 off", "warning")
+    assert run({"result": '"On"', "resultIsString": True}, {"error": "failed"}) == (
+        "Start – Incomplete status\n1 on · 1 unknown · 1 failed", "warning")
+    group = replace(group, steps=((1, "run"), (2, "disable"), (3, "run")))
+    assert run(off, off, off) == ("Start – Disabled\n3 of 3 disabled", "danger")
+    group = replace(group, continue_on_error=False)
+    assert run({"error": "failed", "enabled": True}) == (
+        "Start – Incomplete status\n1 failed · 2 skipped", "warning")
+
+
+def test_group_results_keep_each_script_on_one_line(panel, saved, monkeypatch):
+    _, group = saved
+    shown = []
+    monkeypatch.setattr(kde, "show_osd", lambda *args: shown.append(args))
+    panel._group_runner.start(replace(group, overlay_mode="results"))
+    done = panel._worker.group_step_finished
+    done.emit(1, {"result": '"Health\\n100"', "resultIsString": True})
+    done.emit(2, {"enabled": True})
+    done.emit(3, {"error": "oops"})
+    assert shown[0][0].splitlines() == [
+        "Start – 2/3 successful", "Health – Health 100", "Speed – Enabled", "Ready – Failed"]
