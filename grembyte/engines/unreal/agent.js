@@ -3899,13 +3899,24 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     }
   }
 
+  function localPlayerController() {
+    // Khazan keeps an old controller alive before the active one in the
+    // object table. Follow the local player's link even when it temporarily
+    // points nowhere during travel. Only fall back if the link isn't exposed.
+    const klass = optionalClass('LocalPlayer');
+    if (klass === null || propertyOf(klass, 'PlayerController') === undefined)
+      return findObject('PlayerController') || NULL;
+    const player = findObject('LocalPlayer');
+    return player === null ? NULL : pointerProperty(player, 'PlayerController');
+  }
+
   function searchPlayerParts() {
     // The attribute sets and the ability system component of the first local
     // player: owned by its pawn or player state. ``gas`` false: the game has
     // no AttributeSet class at all (no Gameplay Ability System); the pawn is
     // found all the same, its values are its fields.
-    const controller = findObject('PlayerController');
-    if (controller === null)
+    const controller = localPlayerController();
+    if (controller.isNull())
       return null;
     const pawn = pointerProperty(controller, 'Pawn');
     if (pawn.isNull())
@@ -3936,8 +3947,8 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     const parts = playerParts;
     if (parts !== null) {
       try {
-        const controller = findObject('PlayerController');
-        const current = controller === null ? NULL : pointerProperty(controller, 'Pawn');
+        const controller = localPlayerController();
+        const current = controller.isNull() ? NULL : pointerProperty(controller, 'Pawn');
         if (current.equals(parts.pawn) && parts.sets.every(set => isObject(set)
             && parts.owners.some(owner => set.add(OBJECT_OUTER).readPointer().equals(owner)))
             && (parts.asc.isNull() || isObject(parts.asc)))
@@ -4212,6 +4223,7 @@ guint32 read_objects (guint8 ** chunks, guint32 count, guint32 item_size,
     browseInstances,
     locateReferences,
     locateField,
+    localPlayerController,
     gasAttributes,
     gasSetBase,
     classChain,
