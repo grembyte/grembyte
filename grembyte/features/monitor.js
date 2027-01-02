@@ -2772,7 +2772,7 @@ function timeScript(script) {
   }, Math.max(0, script.seconds * 1000));
 }
 
-function scriptContext(script, logs, args) {
+function scriptContext(script, logs, args, feedback = {}) {
   return {
     find: findObject,
     forEach: forEachObject,
@@ -2789,6 +2789,11 @@ function scriptContext(script, logs, args) {
     lang: GREMBYTE_LANGUAGE,
     args,
     log: (...items) => { logs.push(formatScriptLog(items)); },
+    reportState: enabled => {
+      if (typeof enabled !== 'boolean')
+        throw grembyteError('error.monitor.script_state');
+      feedback.enabled = enabled;
+    },
     state: script.state,
     runs: script.runs,
     scriptId: script.id
@@ -2861,7 +2866,8 @@ function runScript(script, args = null, groupRequest = undefined) {
     return false;
   script.running = true;
   const logs = [];
-  const ctx = scriptContext(script, logs, args === null ? { ...script.args } : args);
+  const feedback = {};
+  const ctx = scriptContext(script, logs, args === null ? { ...script.args } : args, feedback);
   const started = Date.now();
   const measured = scriptTimings;
   const unreal = engine.refresh() && engine.id === 'unreal';
@@ -2891,6 +2897,7 @@ function runScript(script, args = null, groupRequest = undefined) {
     send({ kind: 'script-run', scriptId: script.id, time: started, runs: script.runs, groupRequest,
            result: error === null ? result.text : '',
            resultIsString: error === null ? result.isString : undefined,
+           enabled: error === null ? feedback.enabled : undefined,
            target: error === null ? result.target : undefined, logs,
            gameThread: nativeThreadNews(), lookups,
            error: error === null ? null
@@ -2903,7 +2910,10 @@ function runScript(script, args = null, groupRequest = undefined) {
     if (unreal)
       engine.recordLookups();
     try {
-      return scriptResult(script.fn(ctx));
+      const value = script.fn(ctx);
+      if (typeof value === 'boolean' && feedback.enabled === undefined)
+        feedback.enabled = value;
+      return scriptResult(value);
     } finally {
       if (unreal)
         learned = engine.takeLookups();

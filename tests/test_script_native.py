@@ -345,8 +345,8 @@ def test_group_waits_for_each_game_thread_result_and_keeps_defaults(tmp_path, qt
     try:
         worker.start()
         specs = [
-            ScriptSpec("return ctx.args.amount;", params=(ScriptParam("amount", "Amount",
-                                                                      "number", "17"),)),
+            ScriptSpec("ctx.reportState(false); return ctx.args.amount;",
+                       params=(ScriptParam("amount", "Amount", "number", "17"),)),
             ScriptSpec("throw Error('step failed');", "once", 600, enabled=False),
             ScriptSpec("return 99;", "repeat", 60, enabled=False),
             ScriptSpec("return 42;"),
@@ -357,12 +357,50 @@ def test_group_waits_for_each_game_thread_result_and_keeps_defaults(tmp_path, qt
                                  id=1))
         _wait_for(qt_app, lambda: reports or failed, timeout=10)
         assert not failed
-        assert reports == [("Group", 3, 4)]
+        [(group, steps)] = reports
+        assert group.name == "Group" and sum(not s.failed for s in steps) == 3
+        assert [s.enabled for s in steps] == [False, None, True, None]
+        assert [s.detail for s in steps] == ["17", "", "", "42"]
         assert changes == [(scripts[2][0], True)]
         assert [run["result"] for run in runs] == ["17", "", "42"]
         assert not any(run.get("resultIsString") for run in runs)
         assert "step failed" in runs[1]["error"]
         assert len({run["groupRequest"] for run in runs}) == 3
+    finally:
+        worker.requestInterruption()
+        worker.wait(5000)
+        target.close()
+
+
+@requires_target
+def test_group_state_is_typed_per_run_and_discarded_on_error(tmp_path, qt_app):
+    from grembyte.features.scripts import ScriptWorker
+
+    target = _Target(_build(tmp_path))
+    worker = ScriptWorker(target.pid)
+    replies, failed = [], []
+    worker.group_step_finished.connect(lambda _request, reply: replies.append(reply))
+    worker.worker_failed.connect(failed.append)
+    try:
+        worker.start()
+        script = worker.add_script(ScriptSpec("""
+switch (ctx.runs) {
+  case 0: ctx.reportState?.(true); return 'Ready';
+  case 1: return 'true';
+  case 2: return false;
+  case 3: ctx.reportState(false); return true;
+  case 4: ctx.reportState(true); throw Error('failed');
+  case 5: ctx.reportState('false'); break;
+}
+"""))
+        for index in range(6):
+            worker.group_step(script)
+            _wait_for(qt_app, lambda n=index: len(replies) > n or failed, timeout=10)
+            assert not failed
+        assert [reply.get("enabled") for reply in replies] == [True, None, False, False, None, None]
+        assert replies[0]["result"] == '"Ready"'
+        assert "failed" in replies[4]["error"]
+        assert "error.monitor.script_state" in replies[5]["error"]
     finally:
         worker.requestInterruption()
         worker.wait(5000)

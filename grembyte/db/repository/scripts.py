@@ -27,6 +27,8 @@ def store_group(session, process_id, group):
     record.name = group.name.strip()
     record.hotkey = hotkeys.normalized(group.hotkey) or None
     record.continue_on_error = group.continue_on_error
+    record.overlay_mode = group.overlay_mode
+    record.overlay_duration_ms = group.overlay_duration_ms
     record.steps = [ScriptGroupStep(position=index, script_id=script_id, action=action)
                     for index, (script_id, action) in enumerate(group.steps)]
     session.add(record)
@@ -104,7 +106,8 @@ class ScriptRepository:
             records = session.scalars(select(ScriptGroupRecord).where(
                 ScriptGroupRecord.process_id == process_id).order_by(ScriptGroupRecord.id))
             return [ScriptGroup(row.name, tuple((s.script_id, s.action) for s in row.steps),
-                                row.hotkey or "", row.continue_on_error, row.id)
+                                row.hotkey or "", row.continue_on_error, row.id,
+                                row.overlay_mode, row.overlay_duration_ms)
                     for row in records]
 
     def save_group(self, process_id, group):

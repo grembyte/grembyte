@@ -37,9 +37,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from grembyte.core import hotkeys, messages
 from grembyte.core.script_groups import GroupRunner
-from grembyte.core.settings import DEFAULT_OVERLAY_MS
 from grembyte.features.scripts import (
-    HOTKEY_MODES, MAX_OVERLAY_MS, MIN_OVERLAY_MS, MIN_REPEAT_SECONDS, MODES, ScriptSpec,
+    HOTKEY_MODES, MIN_REPEAT_SECONDS, MODES, ScriptSpec,
     ScriptWorker, lookups_to_json, params_to_json, spec_from_saved)
 from grembyte.platform.keyboard import open_reader
 from grembyte.hooks.syntax import BODY
@@ -54,7 +53,7 @@ from grembyte.ui.widgets.labels import DocsHint, WrappedLabel
 from grembyte.ui.widgets.member_lookup import MemberLookup
 from grembyte.ui.widgets.script_groups import GroupDialog
 from grembyte.ui.widgets.script_params import ParamEditor, ScriptRunDialog
-from grembyte.ui.widgets.spin_boxes import DoubleSpinBox
+from grembyte.ui.widgets.spin_boxes import DoubleSpinBox, overlay_duration_box
 from grembyte.ui.widgets.status_switch import StatusColumn
 from grembyte.ui.widgets.syntax_hint import SyntaxHint
 from grembyte.ui.widgets.table import (
@@ -209,13 +208,7 @@ class ScriptDialog(EditorDialog):
             self.overlay_result.setChecked(True)
         else:
             self.overlay_status.setChecked(True)
-        self.overlay_duration = DoubleSpinBox()
-        self.overlay_duration.setDecimals(1)
-        self.overlay_duration.setRange(MIN_OVERLAY_MS / 1000, MAX_OVERLAY_MS / 1000)
-        self.overlay_duration.setSingleStep(0.1)
-        self.overlay_duration.setSuffix(self.translations["scripts.seconds_suffix"])
-        duration_ms = spec.overlay_duration_ms if spec else DEFAULT_OVERLAY_MS
-        self.overlay_duration.setValue(duration_ms / 1000)
+        self.overlay_duration = overlay_duration_box(self.translations, spec)
         self.overlay_duration.setToolTip(self.translations["scripts.overlay_duration_tooltip"])
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)

@@ -95,7 +95,12 @@ def test_overlay_reuses_its_window_and_keeps_input_with_the_game(qt_app):
         assert overlay._timeout.interval() == 4700
         assert overlay.label.text().endswith("…")
         assert overlay.width() <= overlay.screen().availableGeometry().width()
+        overlay.display("Boost – Enabled\n6 of 6 enabled", "bottom_left", 3500, "success")
+        assert overlay.label.text().splitlines() == ["Boost – Enabled", "6 of 6 enabled"]
+        assert overlay.height() >= 2 * overlay.label.fontMetrics().height()
+        assert "border-left" in overlay.label.styleSheet()
         overlay.display("A – Failed", "bottom_right", 20)
+        assert "border-left" not in overlay.label.styleSheet()
         assert overlay.label.text() == "A – Failed" and overlay.width() < width
         assert overlay._timeout.isActive()
         QTest.qWait(80)
@@ -121,6 +126,8 @@ def test_custom_duration_uses_the_helper_even_at_the_default_position(qt_app, mo
         assert sent == [["Heal", "bottom_left", 1800], ["Progress", "middle_center", 4200],
                         ["Gold", "top_right", 3200]]
         assert not native
+        kde.show_osd("Boost – Enabled\n6 of 6 enabled", tone="success")
+        assert sent[-1] == ["Boost – Enabled\n6 of 6 enabled", "middle_center", 1800, "success"]
         kde.show_osd("Speed")
         assert sent[-1] is None and native == ["Speed"]
     finally:

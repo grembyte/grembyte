@@ -68,9 +68,10 @@ class GameNotesDialog(QDialog):
         self.editor = _markdown_editor(translations["notes.placeholder"])
         self.roadmap = AchievementRoadmap(
             translations, _markdown_editor(translations["notes.roadmap_placeholder"]))
-        self._shown_text = self._saved_text = ("", "")
+        self._shown_text = self._saved_text = ("", "", {})
         self.editor.textChanged.connect(self._on_text_changed)
         self.roadmap.editor.textChanged.connect(self._on_text_changed)
+        self.roadmap.categories_changed.connect(self._on_text_changed)
         self.preview = MarkdownPreview()
         self.preview.setPlaceholderText(translations["notes.preview_empty"])
         self.tabs.addTab(self.editor, translations["notes.write"])
@@ -109,7 +110,7 @@ class GameNotesDialog(QDialog):
         return self.editor.toPlainText()
 
     def _texts(self):
-        return self.text(), self.roadmap.editor.toPlainText()
+        return self.text(), self.roadmap.editor.toPlainText(), self.roadmap.categories
 
     def set_process(self, process_id, game):
         """Show the note of another saved process (the text shown is saved first).
@@ -139,7 +140,8 @@ class GameNotesDialog(QDialog):
             self.status.clear()
         with QSignalBlocker(self.editor), QSignalBlocker(self.roadmap.editor):
             self.editor.setPlainText("" if note is None else note.body)
-            self.roadmap.load("" if roadmap is None else roadmap.body)
+            self.roadmap.load(roadmap.body if roadmap else "",
+                              roadmap.roadmap_categories if roadmap else {})
         self._shown_text = self._saved_text = self._texts()
         self.dirty = False
         self._render_preview()
@@ -153,18 +155,20 @@ class GameNotesDialog(QDialog):
         self._autosave.stop()
         if self.process_id is None:
             return None
-        body, roadmap = self._texts()
+        body, roadmap, categories = self._texts()
         # A manual save includes the active note even when it has not changed.
         active = self.tabs.currentWidget() is self.roadmap
+        save_roadmap = active or (roadmap, categories) != self._saved_text[1:]
         try:
             self.repository.save_notes(
                 self.process_id,
                 body=body if not active or body != self._saved_text[0] else None,
-                roadmap=roadmap if active or roadmap != self._saved_text[1] else None)
+                roadmap=roadmap if save_roadmap else None,
+                roadmap_categories=categories if save_roadmap else None)
         except SQLAlchemyError as error:
             self.status.setText(self.translations["notes.save_failed"].format(error=error))
             return error
-        self._saved_text = body, roadmap
+        self._saved_text = body, roadmap, categories
         self.dirty = False
         self.status.setText(self.translations["notes.saved"].format(
             time=datetime.now().strftime("%H:%M:%S")))

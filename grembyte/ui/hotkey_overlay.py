@@ -33,7 +33,7 @@ def overlay_origin(area, size, position):
 
 
 class HotkeyOverlay(QWidget):
-    """A single line above the game that never takes focus or pointer input."""
+    """A message above the game that never takes focus or pointer input."""
 
     def __init__(self):
         flags = Qt.WindowType
@@ -54,19 +54,26 @@ class HotkeyOverlay(QWidget):
         self._timeout.setSingleShot(True)
         self._timeout.timeout.connect(self.hide)
 
-    def display(self, text, position, duration_ms=DEFAULT_OVERLAY_MS):
+    def display(self, text, position, duration_ms=DEFAULT_OVERLAY_MS, tone=None):
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         area = screen.availableGeometry()
         colors = self._themes.load_theme()["colors"]
+        stripe = f"border-left: 6px solid {colors[tone]};" if tone else ""
         self.label.setStyleSheet(
             f"background: {colors['surface']}; color: {colors['text']};"
             f"border: 1px solid {colors['border']}; border-radius: 10px;"
-            "font-size: 16px; font-weight: 600; padding: 11px 18px;")
+            f"font-size: 16px; font-weight: 600; padding: 11px 18px; {stripe}")
         self.label.ensurePolished()
         margins = self.label.contentsMargins()
         available = area.width() - 2 * MARGIN - margins.left() - margins.right()
-        self.label.setText(self.label.fontMetrics().elidedText(
-            text, Qt.TextElideMode.ElideRight, max(0, available)))
+        metrics = self.label.fontMetrics()
+        height = area.height() - 2 * MARGIN - margins.top() - margins.bottom()
+        limit = max(1, height // metrics.lineSpacing())
+        lines = text.split("\n")
+        if len(lines) > limit:
+            lines = lines[:limit - 1] + ["…"]
+        self.label.setText("\n".join(metrics.elidedText(
+            line, Qt.TextElideMode.ElideRight, max(0, available)) for line in lines))
         self.setFixedSize(self.label.sizeHint())
         self.move(overlay_origin(area, self.size(), position))
         self.show()

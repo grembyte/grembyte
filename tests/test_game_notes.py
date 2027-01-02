@@ -341,7 +341,7 @@ def test_open_notes_follow_the_attached_game(qt_app, translations, sessions, rep
 class _FailingRepository(NoteRepository):
     """Notes that can be read but not saved (a locked database)."""
 
-    def save_notes(self, process_id, body=None, roadmap=None):
+    def save_notes(self, process_id, body=None, roadmap=None, roadmap_categories=None):
         # pylint: disable=import-outside-toplevel
         from sqlalchemy.exc import OperationalError
 
@@ -533,5 +533,127 @@ def test_preview_frames_each_code_block_of_one_language(qt_app, translations, se
         cursor = document.find("const b")
         cursor.setPosition(cursor.selectionStart() + 1)
         assert cursor.charFormat().fontWeight() > 400
+    finally:
+        dialog.close()
+
+
+def test_roadmap_markdown_navigation_and_checking(qt_app, translations, sessions,
+                                                  repository, monkeypatch):
+    from PySide6.QtCore import QPoint, Qt, QUrl
+    from PySide6.QtGui import QDesktopServices, QTextTable
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLabel
+
+    target = _process_id(sessions, "PillarsOfEternity", POE)
+    body = """## Quick access
+
+| Place | Goal |
+| --- | ---: |
+| [Go](#village) | **Gold** |
+
+> A *hint*.
+
+1. Look
+2. Listen
+
+- [ ] **E01 · First** — [Jump – to the village](#village)
+- [ ] **S01** Find `gold` at [the guide](https://example.org/guide).
+
+```md
+- [x] Example
+## Heading in code
+```
+
+""" + "- [ ] More\n" * 25 + """<a id="village"></a>
+
+## The village
+- [x] **E02 · Second** — Finished.
+"""
+    NoteRepository(sessions).save_notes(target, roadmap=body)
+    dialog = _dialog(translations, sessions, target)
+    view = dialog.roadmap
+    try:
+        dialog.tabs.setCurrentWidget(view)
+        dialog.show()
+        qt_app.processEvents()
+        qt_app.processEvents()
+        assert len(view.boxes) == 28
+        assert set(view.targets) == {"quick-access", "the-village", "village"}
+        first = view.targets["quick-access"]
+        assert first.document().begin().blockFormat().headingLevel() == 2
+        assert "A hint." in first.toPlainText()
+        tables = [f for f in first.document().rootFrame().childFrames() if isinstance(f, QTextTable)]
+        assert len(tables) == 1 and tables[0].rows() == 2
+        assert view.boxes[0].accessibleName() == "E01 · First"
+        assert view.boxes[0].accessibleDescription() == "Jump – to the village"
+        assert view.boxes[1].accessibleName() == "S01 Find gold at the guide."
+        hint = view.boxes[0].findChild(QLabel, "hint")
+        QTest.mouseClick(hint, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                         QPoint(5, hint.height() // 2))
+        assert not view.boxes[0].isChecked()
+        scroll = view.scroll.verticalScrollBar()
+        assert scroll.value() > 0
+        first.anchorClicked.emit(QUrl("#quick-access"))
+        assert scroll.value() == first.y()
+        opened = []
+        monkeypatch.setattr(QDesktopServices, "openUrl", opened.append)
+        view.boxes[1].findChild(QLabel).linkActivated.emit("https://example.org/guide")
+        first.anchorClicked.emit(QUrl("file:///tmp/ignore"))
+        assert opened == [QUrl("https://example.org/guide")]
+        view.open_only.click()
+        assert view.targets["village"].isHidden()
+        first.anchorClicked.emit(QUrl("#village"))
+        assert not view.open_only.isChecked() and not view.targets["village"].isHidden()
+        assert not dialog.dirty
+        view.boxes[1].click()
+        assert view.editor.toPlainText() == body.replace("[ ] **S01", "[x] **S01")
+    finally:
+        dialog.close()
+
+
+def test_roadmap_categories_save_separately_and_travel_with_the_note(
+        qt_app, translations, sessions, repository, monkeypatch):
+    from grembyte.ui.widgets.achievement_roadmap import _CategoryDialog
+
+    source = _process_id(sessions, "PillarsOfEternity", POE)
+    other = _process_id(sessions, "abrt-dbus", "/usr/sbin/abrt-dbus")
+    notes = NoteRepository(sessions)
+    body = "- [x] **E01 · A**\n- [ ] **S02** A stone\n- [ ] e03\n- [x] End\n"
+    notes.save_notes(source, roadmap=body)
+    dialog = _dialog(translations, sessions, source)
+    view = dialog.roadmap
+
+    def configure(editor):
+        editor.editor.setPlainText("e = Goals\nE = Duplicate")
+        editor._save()
+        assert editor.error.text()
+        editor.editor.setPlainText("E = Goals\nS = Stones")
+        editor._save()
+        return editor.result()
+
+    monkeypatch.setattr(_CategoryDialog, "exec", configure)
+    try:
+        dialog.tabs.setCurrentWidget(view)
+        view.configure.click()
+        assert dialog.dirty and view.progress.text() == translations["notes.roadmap_total"].format(
+            unlocked=2, total=4)
+        assert {k: v.text() for k, v in view.counts.items()} == {"E": "1/2", "S": "0/1"}
+        dialog.save_pending()
+        saved = notes.window_notes(source)[1]
+        assert saved.body == body and saved.roadmap_categories == {"E": "Goals", "S": "Stones"}
+        view.open_only.click()
+        view.boxes[2].click()
+        assert view.counts["E"].text() == "2/2"
+        dialog.save_pending()
+        dialog.reload()
+        assert not dialog.dirty and view.counts["E"].text() == "2/2"
+        assert dialog.set_process(other, "Other")
+        assert not view.counts
+        export = repository.export_game("PillarsOfEternity")
+        repository.import_export(export, other)
+        assert notes.window_notes(other)[1].roadmap_categories == saved.roadmap_categories
+        notes.save_notes(other, roadmap_categories={"E": "My labels"})
+        repository.import_export(export, other)
+        assert notes.window_notes(other)[1].roadmap_categories == {"E": "My labels"}
     finally:
         dialog.close()

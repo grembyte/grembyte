@@ -28,9 +28,21 @@ KEYS = (tuple(string.ascii_uppercase) + tuple(string.digits)
 _KEYS = {key.lower(): key for key in KEYS}
 # How often the keyboard is read
 POLL_MS = 30
-# Leave room for the status on the overlay's single line.
+# Leave room for the status on each overlay line.
 MAX_LABEL = 32
 MAX_RESULT = 120
+
+
+def result_text(run):
+    """Keep JSON quotes and escapes in the log only. A result occupies one line."""
+    result = run.get("result")
+    if run.get("error") or result is None:
+        return ""
+    if run.get("resultIsString"):
+        result = json.loads(result)
+    elif result in ("true", "false", "undefined"):
+        return ""
+    return _single_line(str(result), MAX_RESULT)
 
 
 def report_run(label, run, *, overlay_result=False, duration_ms=settings.DEFAULT_OVERLAY_MS):
@@ -40,8 +52,7 @@ def report_run(label, run, *, overlay_result=False, duration_ms=settings.DEFAULT
     status = "failed" if outcome == sounds.ERROR else outcome
     text = messages.text(f"scripts.status_{status}")
     if overlay_result and outcome != sounds.ERROR and run.get("resultIsString"):
-        # The log keeps JSON quotes and escapes. The overlay needs one line of plain text.
-        text = _single_line(json.loads(result), MAX_RESULT) or text
+        text = result_text(run) or text
     _feedback(label, outcome, text, duration_ms)
 
 
@@ -51,10 +62,52 @@ def report_toggle(label, enabled, *, duration_ms=settings.DEFAULT_OVERLAY_MS):
     _feedback(label, sounds.ON if enabled else sounds.OFF, status, duration_ms)
 
 
-def report_group(label, count, total):
+def _group_state(results, skipped):
+    """Count only confirmed states from this run. A successful call can be a no-op."""
+    on = sum(step.enabled is True for step in results)
+    off = sum(step.enabled is False for step in results)
+    failed = sum(step.failed for step in results)
+    unknown = len(results) - on - off - failed
+    total = len(results) + skipped
+    if on == total or off == total:
+        state = "on" if on else "off"
+        title = messages.text(f"scripts.status_{state}")
+        detail = messages.text(f"scripts.group_all_{state}", total=total)
+        return f"{title}\n{detail}", "success" if on else "danger"
+    title = messages.text("scripts.group_incomplete_state" if failed or skipped or unknown
+                          else "scripts.group_mixed")
+    counts = (("on", on), ("off", off), ("unknown", unknown), ("failed", failed),
+              ("skipped", skipped))
+    detail = " · ".join(messages.text(f"scripts.group_num_{key}", count=n)
+                        for key, n in counts if n)
+    return f"{title}\n{detail}", "warning"
+
+
+def _step_line(step):
+    if step.failed:
+        detail = messages.text("scripts.status_failed")
+    elif step.detail:
+        detail = step.detail
+    elif step.enabled is not None:
+        detail = messages.text("scripts.status_on" if step.enabled else "scripts.status_off")
+    else:
+        detail = messages.text("scripts.status_success")
+    return messages.text("scripts.hotkey_overlay", label=_single_line(step.label, MAX_LABEL),
+                         status=detail)
+
+
+def report_group(group, results):
     """One sound and overlay after the whole group, including an early stop."""
-    _feedback(label, sounds.SUCCESS if count == total else sounds.ERROR,
-              messages.text("scripts.group_count", count=count, total=total))
+    total = len(group.steps)
+    count = sum(not step.failed for step in results)
+    sound = sounds.SUCCESS if count == total else sounds.ERROR
+    status = messages.text("scripts.group_count", count=count, total=total)
+    tone = None
+    if group.overlay_mode == "state":
+        status, tone = _group_state(results, total - len(results))
+    elif group.overlay_mode == "results":
+        status = "\n".join([status, *(_step_line(step) for step in results)])
+    _feedback(group.name, sound, status, group.overlay_duration_ms, tone)
 
 
 def _single_line(text, limit):
@@ -62,13 +115,17 @@ def _single_line(text, limit):
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def _feedback(label, sound, status, duration_ms=settings.DEFAULT_OVERLAY_MS):
+def _feedback(label, sound, status, duration_ms=settings.DEFAULT_OVERLAY_MS, tone=None):
     if settings.get("hotkey_sounds"):
         sounds.play(sound)
     if settings.get("hotkey_overlay"):
         text = messages.text("scripts.hotkey_overlay", label=_single_line(label, MAX_LABEL),
                              status=status)
-        kde.show_osd(text, settings.get("hotkey_overlay_position"), duration_ms)
+        position = settings.get("hotkey_overlay_position")
+        if tone:
+            kde.show_osd(text, position, duration_ms, tone)
+        else:
+            kde.show_osd(text, position, duration_ms)
 
 
 @dataclass(frozen=True)

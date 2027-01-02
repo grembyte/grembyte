@@ -52,7 +52,7 @@ Underscores inside a word do nothing: `Player_Gold_Amount` stays as it is.
 | indented to the text of the item above (two spaces under `- `, three under `1. `) | an item of that item's list |
 | `- [ ] ` / `- [x] ` | a task with an empty / ticked check box |
 
-The check boxes of the preview only show; tick a task by writing `x` between the brackets.
+The ordinary preview shows read-only checkboxes. In the [achievement roadmap](../guide/notes.md#achievement-roadmap), click a task or press ++space++ to toggle it. Tasks inside fenced code blocks remain examples.
 
 ## Code
 
@@ -79,6 +79,20 @@ The preview shows code in a fixed-width font, code blocks in a shaded box. The l
 | `<https://example.com>` | the same |
 
 Links open in your web browser.
+
+### Roadmap links
+
+In the achievement roadmap, link to a heading with its lowercase words joined by hyphens. For example, `[Back](#quick-access)` jumps to `## Quick access`. For a stable destination that survives renaming a chapter, put an empty anchor on a line of its own before the chapter.
+
+```markdown
+[Go to chapter 2](#mines)
+
+<a id="mines"></a>
+
+## Chapter 2 · The mines
+```
+
+The roadmap recognizes these anchors and also supports `<a name="mines"></a>`. It opens HTTP and HTTPS links in your browser. A link inside a task leaves its check mark alone.
 
 ## Tables
 
@@ -108,7 +122,7 @@ The backslash, the backtick and `* _ # + - . ! [ ] ( ) < > |` can mean something
 
 The text stays as written; only the preview differs from GitHub:
 
-- **HTML** (`<b>`, `<kbd>`, `<details>` …) is not supported. Something that looks like a tag, `List<Item>` outside backticks, can even hide the rest of the paragraph.
+- **HTML** (`<b>`, `<kbd>`, `<details>` …) is unsupported apart from the [roadmap anchors](#roadmap-links). Something that looks like a tag, `List<Item>` outside backticks, can even hide the rest of the paragraph.
 - **Footnotes** (`[^1]`), **emoji** codes (`:smile:`) and **highlighting** (`==text==`) stay plain text.
 - **Images** (`![name](https://…)`) from the web are not loaded.
 - `_text_` is underlined, not italic (see [Text](#text)).

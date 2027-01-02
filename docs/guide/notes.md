@@ -40,21 +40,40 @@ Open **Achievement Roadmap** to track the achievements you earn in the game. Cli
 <figure markdown="span">
   ![Achievement roadmap](../assets/screenshots/game-notes-roadmap-dark.webp#only-dark){ width="480" }
   ![Achievement roadmap](../assets/screenshots/game-notes-roadmap-light.webp#only-light){ width="480" }
-  <figcaption>Two of six achievements unlocked. Each title has a short hint underneath.</figcaption>
+  <figcaption>The counters track achievements and collectibles separately. The total includes every checkbox.</figcaption>
 </figure>
+
+The roadmap displays [Markdown](../reference/markdown.md), including tables, lists, quotes and formatting inside tasks. Click a web link to open it in your browser. [Jump links](../reference/markdown.md#roadmap-links) take you to another section of the roadmap. Following a link to a hidden section clears **Hide unlocked** so you can see the target.
 
 Choose **Edit** to write or reorder the list. Use one Markdown task per line. A dash with spaces on both sides separates the name from an optional hint. Use a unique name for each achievement so that imports can match it. Headings group the tasks by chapter.
 
 ```markdown
+[Go to the mines](#mines)
+
 ## Chapter 1 · The village
-- [x] Setting out – Leave the village.
-- [ ] Well equipped – Buy a weapon.
+- [x] **A01 · Setting out** – Leave the village.
+- [ ] **C01** Pick up the coin beside the gate.
+
+<a id="mines"></a>
 
 ## Chapter 2 · The mines
-- [ ] A way in – Find the key to the abandoned mine.
+- [ ] **A02 · A way in** – Find the key to the abandoned mine.
 ```
 
 Choose **Show list** to return to the checkboxes. Ticking a box changes `[ ]` to `[x]` in the roadmap. To clear just the roadmap, erase its text and save.
+
+### Progress by category
+
+Click the sliders button beside **Edit** to open **Progress by category**. Enter one prefix and label per line. For the example above, use
+
+```text
+A = Achievements
+C = Collectibles
+```
+
+The example shows **1/2** achievements, **0/1** collectibles and **Total 1/3**. Prefixes use letters followed immediately by the task number. Matching ignores case. Tasks without a matching prefix still count towards the total. Clear the category list to keep only the overall counter.
+
+Grembyte saves these labels separately from the Markdown and includes them in the game export. An import keeps your local categories if you already have some.
 
 ## Docking
 

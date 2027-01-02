@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (  # pylint: disable=import-error,no-name-in-modul
     QWidget,
 )
 
+from grembyte.core.markdown import closes_fence, fence_opening
 from grembyte.ui import window_state
 from grembyte.ui.widgets import code_completion
 from grembyte.ui.widgets.icons import theme_color
@@ -94,9 +95,6 @@ _MD_LANGUAGES = {
     **dict.fromkeys(("js", "javascript", "mjs", "ts", "typescript", "json"), _MD_JAVASCRIPT),
     **dict.fromkeys(("c", "cpp", "c++", "h", "pseudocode"), _MD_C),
 }
-# A fence and its info string; after backticks the info string has none (CommonMark)
-_MD_FENCE_OPEN = re.compile(r" {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$")
-_MD_INFO_LANGUAGE = re.compile(r"[\w+#.-]*")
 _MD_HEADING = re.compile(r" {0,3}(#{1,6})(?:\s|$)")
 _MD_RULE = re.compile(r" {0,3}([-*_])(?: *\1){2,} *$")
 _MD_QUOTE = re.compile(r"(?: {0,3}> ?)+")
@@ -265,28 +263,6 @@ def _highlight_pseudocode(paint, text):
             continue
 
         position += 1
-
-
-def fence_opening(text):
-    """``(fence, language)`` if the line ``text`` opens a fenced code block
-    (fence like ```` ``` ```` or ``~~~``, language the first word of the info
-    string), else None."""
-    match = _MD_FENCE_OPEN.match(text)
-    if match is None:
-        return None
-    fence, info = (match.group(1), match.group(2)) if match.group(1) else (
-        match.group(3), match.group(4))
-    return fence, _MD_INFO_LANGUAGE.match(info.strip()).group()
-
-
-def closes_fence(text, fence):
-    """Whether the line ``text`` closes a code block opened by ``fence``: the
-    same character, at least as many times, nothing else."""
-    stripped = text.rstrip(" \t")
-    indent = len(stripped) - len(stripped.lstrip(" "))
-    marks = stripped[indent:]
-    return (indent <= 3 and len(marks) >= len(fence)
-            and marks == fence[0] * len(marks))
 
 
 def _highlight_kind(paint, kind, text, state):

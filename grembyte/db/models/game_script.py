@@ -50,6 +50,8 @@ class ScriptGroupRecord(Base):  # pylint: disable=too-few-public-methods
     name = Column(String, nullable=False)
     hotkey = Column(String)
     continue_on_error = Column(Boolean, nullable=False, default=True)
+    overlay_mode = Column(String, nullable=False, default="summary")
+    overlay_duration_ms = Column(Integer, nullable=False, default=DEFAULT_OVERLAY_MS)
 
     steps = relationship("ScriptGroupStep", order_by="ScriptGroupStep.position",
                          cascade="all, delete-orphan", lazy="selectin")

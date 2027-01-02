@@ -19,6 +19,7 @@ The object a script in the [Scripts](../guide/scripts.md) tab receives. It is se
 | `ctx.args` | Values of the script's parameters, by name. |
 | `ctx.lang` | Current app language: `"de"` or `"en"`. |
 | `ctx.log(...)` | Write to the script log. |
+| `ctx.reportState(enabled)` | Report a confirmed boolean state (`true` or `false`) to the [group overlay](../guide/scripts.md#group-overlay) for this run. The last report takes precedence over a boolean return value. A failed run discards its report. The script can still return a separate result for its own hotkey and log. |
 | `ctx.state` | Per-script state kept between runs. |
 | `ctx.runs` | Number of earlier runs. |
 | `ctx.scriptId` | The script's id. |

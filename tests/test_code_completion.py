@@ -24,7 +24,7 @@ def test_ctx_offers_only_what_the_engine_has():
     assert "static" in il2cpp and "enum" not in il2cpp
     # A game without an adapter: only what works on machine code
     _prefix, native = _offered("ctx.", engine=NATIVE)
-    assert native == ["native", "args", "lang", "log", "state", "runs", "scriptId"]
+    assert native == ["native", "args", "lang", "log", "reportState", "state", "runs", "scriptId"]
     # Not attached: everything
     _prefix, unknown = _offered("ctx.")
     assert {"isPlaying", "static"} <= set(unknown)

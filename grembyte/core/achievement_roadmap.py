@@ -3,11 +3,23 @@
 import re
 from dataclasses import dataclass
 
+from grembyte.core.markdown import closes_fence, fence_opening
+
 # Stable title in game_notes and export files, independent of the UI language.
 ROADMAP_TITLE = "Achievement-Roadmap"
 _TASK = re.compile(r"^[ \t]*[-+*][ \t]+\[([ xX])\][ \t]+(\S.*)")
 _HEADING = re.compile(r"^#{1,6}\s+(.+)")
-_SEPARATOR = re.compile(" [–—-] ")
+_SEPARATOR = re.compile(r" [–—-] (?![^\[\]]*\]\()")
+_PREFIX = re.compile(r"^[*_~`\[]*([^\W\d_]+)\d+")
+_ANCHOR = re.compile(r"""<a\s+(?:id|name)=["']([^"']+)["']\s*></a>""", re.IGNORECASE)
+
+
+def categories(value):
+    """Keep valid, case-insensitive prefix/label pairs from a saved or imported note."""
+    if not isinstance(value, dict):
+        return {}
+    return {key.upper(): label.strip() for key, label in value.items()
+            if isinstance(key, str) and key.isalpha() and isinstance(label, str) and label.strip()}
 
 
 @dataclass(frozen=True)
@@ -18,6 +30,12 @@ class Achievement:
     hint: str
     unlocked: bool
     column: int
+
+    @property
+    def prefix(self):
+        """The letters before a task number, also inside an emphasis or link."""
+        match = _PREFIX.match(self.title)
+        return match[1].upper() if match else ""
 
 
 def achievement(line):
@@ -36,6 +54,32 @@ def heading(line):
     return match[1] if match else None
 
 
+def anchor_name(line):
+    """An explicit roadmap jump target on its own line."""
+    match = _ANCHOR.fullmatch(line.strip())
+    return match[1] if match else None
+
+
+def heading_id(title):
+    """A fragment identifier for a heading without an explicit target."""
+    return re.sub(r"\s+", "-", re.sub(r"[^\w\s-]", "", title.lower()).strip())
+
+
+def roadmap_lines(text):
+    """Keep source line numbers and leave examples inside code fences alone."""
+    fence = None
+    for line in text.split("\n"):
+        if fence:
+            if closes_fence(line, fence):
+                fence = None
+        elif opening := fence_opening(line):
+            fence = opening[0]
+        else:
+            yield line, heading(line), achievement(line), anchor_name(line)
+            continue
+        yield line, None, None, None
+
+
 def merged_roadmap(existing, imported):
     """Keep local order and hints, take unlocks from either copy and add new tasks.
 
@@ -51,23 +95,21 @@ def merged_roadmap(existing, imported):
     by_heading = {"": sections[0]}
     known = {}
     seen = set()
-    for line in existing.split("\n"):
-        if title := heading(line):
+    for line, title, task, _anchor in roadmap_lines(existing):
+        if title:
             sections.append([])
             by_heading[title] = sections[-1]
         lines = sections[-1]
-        task = achievement(line)
         if task:
             known.setdefault(task.title, (lines, len(lines), task))
         lines.append(line)
         seen.add(line.strip())
 
     section = ""
-    for line in imported.splitlines():
-        if heading(line):
+    for line, title, task, _anchor in roadmap_lines(imported):
+        if title:
             section = line
             continue
-        task = achievement(line)
         if task and task.title in known:
             lines, index, local = known[task.title]
             if task.unlocked and not local.unlocked:
