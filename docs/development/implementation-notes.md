@@ -408,6 +408,16 @@ measures the offsets of UStruct, FField/FProperty and UFunction on objects every
   2026-11-20): the search treats `AttributeSet` and `AbilitySystemComponent` as optional
   (`optionalClass`) and answers the player with `gas: false`; before, the missing class
   failed the whole answer, so the window did not even name the player.
+- **Local player selection (2027-01-02).** In *The First Berserker: Khazan* under
+  Proton, the first of two live `xxPlayerController` objects had no pawn. The
+  `xxLocalPlayer` object's inherited `PlayerController` field pointed to the second,
+  whose pawn was `CB_Kazan_C`. The GAS lookup, its cache check and `ctx.isPlaying()`
+  now follow that field on the first local player. Only games without the reflected
+  class or field fall back to the first controller. A missing player or null link
+  during a level change leaves the player unresolved. A generic
+  `ctx.find("PlayerController")` still returns the first matching object.
+  Khazan's `xxAttributeSet` derives directly from `Object`. The live pawn exposed
+  a `StatusComponent`, but the build had no standard GAS `AttributeSet` class.
 
 - **Call graph from Blueprint bytecode (2026-11-14):** `functionCalls` does not walk the
   bytecode expression by expression: that needs the size of each of about 100 `EExprToken`s,

@@ -2098,7 +2098,7 @@ function isPlaying() {
   if (engine.id !== 'unreal')
     throw grembyteError('error.monitor.is_playing_unreal_only');
   try {
-    const controller = findObject('PlayerController');
+    const controller = objectJs(engine.localPlayerController());
     const pawn = controller === null ? null : controller.Pawn;
     if (pawn === null || staticCall('GameplayStatics.IsGamePaused', controller))
       return false;

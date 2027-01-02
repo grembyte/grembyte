@@ -39,8 +39,14 @@ Like the other tools that stay in use while you play, the object browser can be 
 Grembyte reads every object from the engine's object table (`GUObjectArray`), the same table [scripts](scripts.md) search with `ctx.find`. Reading it does not stop the game.
 
 - The objects' names are `FName`s, which repeat: `PointsAvailableTracker` may exist once per widget. The tooltip of an object names its outer, the object it belongs to (`Sidekick in WidgetTree_7`).
-- *Singletons* are objects of the engine's single-instance classes and their subclasses: game instance, subsystems, game mode, game state, player controller, world settings, game user settings.
+- The *Singleton* column shows the engine role (such as `GameInstance`, `LocalPlayer` or `PlayerController`) when a class has exactly one live object. If a game keeps two controllers of the same class alive, **Singletons only** hides that class.
 - **Templates and reflection** also lists class default objects (`Default__…`), archetypes and the reflection objects themselves: packages, classes, functions, structs, enums. They are left out otherwise. The inspector shows a reflection object's properties, not its contents (an enum's values, a class's fields).
+
+### Finding the local player
+
+Clear **Singletons only**, select all packages and search for `LocalPlayer`. Open the local player in the inspector and follow `PlayerController` → `Pawn` to the character you control. If either field is empty during a level change, wait until you can move again and refresh.
+
+In *The First Berserker: Khazan*, two `xxPlayerController` objects were alive at once. Only one had a pawn. You can also search for the character class `CB_Kazan_C` directly and open its `StatusComponent`. **View → GAS attributes … → Inspect player** opens the character even when the game exposes no standard GAS attribute sets.
 
 ## Unity Mono
 

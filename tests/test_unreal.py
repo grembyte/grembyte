@@ -963,8 +963,21 @@ int main(void) {
     controller_class->super = actor;
     property(controller_class, object_property, "Pawn", 8, 0x70, 0, hero);
     controller_class->properties_size = 0x78;
+#ifdef LOCAL_PLAYER
+    /* Khazan keeps an earlier controller without a pawn in the same level. */
+    Object *old_controller = object(controller_class, "PlayerController_Old", level);
+#endif
     Object *controller = object(controller_class, "PlayerController_0", level);
     *(Object **)((char *)controller + 0x70) = player;
+#ifdef LOCAL_PLAYER
+    Object *local_class = object(class_class, "LocalPlayer", engine);
+    local_class->super = object_class;
+    property(local_class, object_property, "PlayerController", 8, 0x70, 0, controller_class);
+    local_class->properties_size = 0x78;
+    Object *local = object(local_class, "LocalPlayer_0", engine);
+    Object **active = (Object **)((char *)local + 0x70);
+    *active = controller;
+#endif
     Object *view_target = function(function_class, controller_class, "GetViewTarget",
                                    FUNC_NATIVE | FUNC_PUBLIC, exec_GetViewTarget, 1, 8, 0);
     property(view_target, object_property, "ReturnValue", 8, 0, CPF_PARM | CPF_RETURN_PARM, actor);
@@ -1028,6 +1041,12 @@ int main(void) {
             continue;
         } else if (strcmp(cmd, "pause") == 0) {
             g_paused = value;
+#ifdef LOCAL_PLAYER
+        } else if (strcmp(cmd, "controller") == 0) {
+            /* Both controllers stay alive while the local player switches. */
+            *(Object **)((char *)old_controller + 0x70) = rival;
+            *active = value == 0 ? NULL : value == 1 ? controller : old_controller;
+#endif
         } else if (strcmp(cmd, "camera") == 0) {
             /* 1: on the player, 0: on a camera of its own (a menu, a cutscene) */
             g_view_target = value ? player : controller;
@@ -2587,6 +2606,51 @@ def test_scripts_name_the_values_of_unreal_enums(tmp_path, qt_app):
         assert again["result"] == "2"
         missing = run('return ctx.enum("ENope");')
         assert "error.unreal.no_enum:{\"name\":\"ENope\"}" in missing["error"]
+    finally:
+        worker.requestInterruption()
+        worker.wait(5000)
+        target.close()
+
+
+@requires_target
+@pytest.mark.parametrize("defines", [(), ("NO_GAS",)], ids=["gas", "no-gas"])
+def test_gas_and_is_playing_follow_the_local_players_controller(tmp_path, qt_app, defines):
+    # pylint: disable=import-outside-toplevel
+    from grembyte.features.scripts import ScriptSpec, ScriptWorker
+
+    target = _Target(_build(tmp_path, "LOCAL_PLAYER", *defines))
+    worker = ScriptWorker(target.pid)
+    listed, failed, added, runs = [], [], [], []
+    worker.gas_listed.connect(lambda _request, state: listed.append(state))
+    worker.gas_failed.connect(lambda _request, error: failed.append(error))
+    worker.script_added.connect(added.append)
+    worker.script_ran.connect(lambda _script, run: runs.append(run))
+
+    def player():
+        listed.clear()
+        worker.gas_attributes()
+        _wait_for(qt_app, lambda: listed or failed)
+        assert not failed, failed
+        return listed[0]
+
+    try:
+        worker.start()
+        state = player()
+        assert state is not None and state["owner"] == "BP_Hero_C_0"
+        assert state["gas"] == ("NO_GAS" not in defines)
+        assert bool(state["sets"]) == state["gas"]
+        playing = worker.add_script(ScriptSpec("return ctx.isPlaying();"))
+        _wait_for(qt_app, lambda: playing in added)
+        worker.run_now(playing)
+        _wait_for(qt_app, lambda: target.send("tick", 0) and runs)
+        assert runs[0]["result"] == "true", runs[0]
+
+        target.send("controller", 0)
+        assert player() is None
+        target.send("controller", 2)
+        assert player()["owner"] == "BP_Hero_C_1"
+        target.send("controller", 1)
+        assert player()["owner"] == "BP_Hero_C_0"
     finally:
         worker.requestInterruption()
         worker.wait(5000)
